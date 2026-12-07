@@ -1,0 +1,6 @@
+/target/
+.DS_Store
+/dist/*
+!/dist/mx-control-windows-x64.exe
+!/dist/mx-control-windows-arm64.exe
+!/dist/MX-Control-macOS-Intel.zip

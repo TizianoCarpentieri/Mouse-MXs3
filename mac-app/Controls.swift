@@ -1,0 +1,780 @@
+import AppKit
+import IOKit.hid
+
+enum Modifier: String, Codable, CaseIterable, Identifiable {
+    case none, option, shift, control, command
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .none: return "Nessuno"
+        case .option: return "⌥ Opzione"
+        case .shift: return "⇧ Maiuscole"
+        case .control: return "⌃ Ctrl"
+        case .command: return "⌘ Comando"
+        }
+    }
+
+    var flag: NSEvent.ModifierFlags {
+        switch self {
+        case .none: return []
+        case .option: return .option
+        case .shift: return .shift
+        case .control: return .control
+        case .command: return .command
+        }
+    }
+}
+
+enum ActionKind: String, Codable, CaseIterable, Identifiable {
+    case missionControl, appExpose, showDesktop, launchpad, previousApp
+    case spaceLeft, spaceRight
+    case downloads, desktop, application, folder, website, shortcut, wait
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .missionControl: return "Mission Control"
+        case .appExpose: return "Finestre dell’app (Exposé)"
+        case .showDesktop: return "Mostra Scrivania"
+        case .launchpad: return "Launchpad"
+        case .previousApp: return "App precedente"
+        case .spaceLeft: return "Spazio a sinistra"
+        case .spaceRight: return "Spazio a destra"
+        case .downloads: return "Apri Download"
+        case .desktop: return "Apri Scrivania"
+        case .application: return "Apri un’app"
+        case .folder: return "Apri una cartella"
+        case .website: return "Apri un sito"
+        case .shortcut: return "Esegui un comando rapido"
+        case .wait: return "Attendi"
+        }
+    }
+}
+
+enum Activation: String, CaseIterable, Identifiable {
+    case tap, hold, up, down, left, right
+
+    static let holdDuration: TimeInterval = 0.45
+    static let gestureDistance = 36.0
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .tap: return "Clic breve"
+        case .hold: return "Pressione lunga"
+        case .up: return "↑ Su"
+        case .down: return "↓ Giù"
+        case .left: return "← Sinistra"
+        case .right: return "→ Destra"
+        }
+    }
+
+    var hint: String {
+        switch self {
+        case .tap: return "Premi e rilascia senza spostare il mouse."
+        case .hold: return "Tieni premuto per almeno 0,45 s, poi rilascia."
+        case .up, .down, .left, .right:
+            return "Tieni premuto, muovi il mouse nella direzione scelta e rilascia."
+        }
+    }
+}
+
+enum PhysicalControl: String, Codable, CaseIterable, Identifiable {
+    case back, forward, middle, thumb, thumbWheel, mode
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .back: return "Laterale Indietro"
+        case .forward: return "Laterale Avanti"
+        case .middle: return "Clic della rotella"
+        case .thumb: return "Tasto sotto il pollice"
+        case .thumbWheel: return "Rotellina del pollice"
+        case .mode: return "Tasto sopra la rotella"
+        }
+    }
+}
+
+struct MacroStep: Codable, Identifiable {
+    var id = UUID()
+    var kind: ActionKind
+    var argument = ""
+    var delay = 0.3
+}
+
+struct MouseBinding: Codable, Identifiable {
+    var id = UUID()
+    var name: String
+    var button: Int?
+    var modifier: Modifier = .option
+    var appID: String?
+    var appName: String?
+    var steps: [MacroStep]
+    var extraSteps: [String: [MacroStep]]?
+    var physical: PhysicalControl?
+    var wheelWithoutClick: Bool?
+    var reverseWheel: Bool?
+
+    func actions(for activation: Activation) -> [MacroStep] {
+        activation == .tap ? steps : extraSteps?[activation.rawValue] ?? []
+    }
+
+    mutating func setActions(_ actions: [MacroStep], for activation: Activation) {
+        if activation == .tap {
+            steps = actions
+        } else {
+            var extra = extraSteps ?? [:]
+            extra[activation.rawValue] = actions.isEmpty ? nil : actions
+            extraSteps = extra
+        }
+    }
+
+    func sharesInput(with other: MouseBinding) -> Bool {
+        guard appID == other.appID, modifier == other.modifier else { return false }
+        if let button, let otherButton = other.button { return button == otherButton }
+        if let physical, let otherPhysical = other.physical { return physical == otherPhysical }
+        return false
+    }
+
+    static func buttonName(_ button: Int) -> String {
+        switch button {
+        case 2: return "Clic rotella"
+        case 3: return "Laterale Indietro"
+        case 4: return "Laterale Avanti"
+        default: return "Tasto \(button + 1)"
+        }
+    }
+
+    static var presets: [MouseBinding] {
+        let gestures: [String: [MacroStep]] = [
+            Activation.hold.rawValue: [MacroStep(kind: .showDesktop)],
+            Activation.up.rawValue: [MacroStep(kind: .missionControl)],
+            Activation.down.rawValue: [MacroStep(kind: .appExpose)],
+            Activation.left.rawValue: [MacroStep(kind: .spaceLeft)],
+            Activation.right.rawValue: [MacroStep(kind: .spaceRight)]
+        ]
+        return [
+            MouseBinding(name: PhysicalControl.back.title, button: 3, modifier: .none,
+                         steps: [MacroStep(kind: .previousApp)],
+                         extraSteps: [Activation.hold.rawValue: [MacroStep(kind: .missionControl)]],
+                         physical: .back),
+            MouseBinding(name: PhysicalControl.forward.title, button: 4, modifier: .none,
+                         steps: [MacroStep(kind: .downloads)],
+                         extraSteps: [Activation.hold.rawValue: [MacroStep(kind: .appExpose)]],
+                         physical: .forward),
+            MouseBinding(name: PhysicalControl.middle.title, button: 2, modifier: .none, steps: [],
+                         extraSteps: gestures, physical: .middle),
+            MouseBinding(name: PhysicalControl.thumb.title, button: nil, modifier: .none,
+                         steps: [MacroStep(kind: .missionControl)], extraSteps: gestures, physical: .thumb),
+            MouseBinding(name: PhysicalControl.thumbWheel.title, button: nil, modifier: .none, steps: [],
+                         extraSteps: [
+                            Activation.left.rawValue: [MacroStep(kind: .spaceLeft)],
+                            Activation.right.rawValue: [MacroStep(kind: .spaceRight)]
+                         ], physical: .thumbWheel),
+            MouseBinding(name: PhysicalControl.mode.title, button: nil, modifier: .none, steps: [], physical: .mode)
+        ]
+    }
+}
+
+struct ButtonPress {
+    let bindingID: UUID
+    let timestamp: TimeInterval
+    let origin: CGPoint
+    var moved = false
+
+    mutating func observe(_ position: CGPoint) {
+        if direction(at: position) != nil { moved = true }
+    }
+
+    func activation(at position: CGPoint, timestamp now: TimeInterval) -> Activation? {
+        if let direction = direction(at: position) { return direction }
+        if moved { return nil }
+        let duration = now - timestamp
+        guard duration >= 0 else { return nil }
+        return duration >= Activation.holdDuration ? .hold : .tap
+    }
+
+    private func direction(at position: CGPoint) -> Activation? {
+        let x = position.x - origin.x
+        let y = position.y - origin.y
+        guard max(abs(x), abs(y)) >= Activation.gestureDistance else { return nil }
+        if abs(x) > abs(y) { return x < 0 ? .left : .right }
+        return y < 0 ? .up : .down
+    }
+}
+
+private struct ButtonEvent {
+    let type: NSEvent.EventType
+    let button: Int
+    let modifiers: NSEvent.ModifierFlags
+    let timestamp: TimeInterval
+    let position: CGPoint
+
+    init(_ event: NSEvent) {
+        type = event.type
+        button = event.buttonNumber
+        modifiers = event.modifierFlags
+        timestamp = event.timestamp
+        position = event.cgEvent?.location ?? CGPoint(x: NSEvent.mouseLocation.x, y: -NSEvent.mouseLocation.y)
+    }
+}
+
+struct HorizontalWheelTurn {
+    private var lastTimestamp: TimeInterval?
+    private var distance: CGFloat = 0
+    private var used = false
+
+    mutating func record(_ delta: CGFloat, timestamp: TimeInterval, precise: Bool) -> Activation? {
+        if lastTimestamp.map({ timestamp - $0 > 0.24 || timestamp < $0 }) ?? true {
+            distance = 0
+            used = false
+        }
+        lastTimestamp = timestamp
+        guard !used else { return nil }
+        distance = distance.sign == delta.sign ? distance + delta : delta
+        guard abs(distance) >= (precise ? 12 : 1) else { return nil }
+        used = true
+        return distance > 0 ? .left : .right
+    }
+}
+
+private struct WheelEvent {
+    let delta: CGFloat
+    let timestamp: TimeInterval
+    let precise: Bool
+    let unphased: Bool
+    let modifiers: NSEvent.ModifierFlags
+
+    init?(_ event: NSEvent) {
+        guard event.momentumPhase.isEmpty, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) else { return nil }
+        delta = event.isDirectionInvertedFromDevice ? -event.scrollingDeltaX : event.scrollingDeltaX
+        timestamp = event.timestamp
+        precise = event.hasPreciseScrollingDeltas
+        unphased = event.phase.isEmpty
+        modifiers = event.modifierFlags
+    }
+}
+
+struct UserSettings: Codable {
+    var enabled = true
+    var bindings = MouseBinding.presets
+    var presetRevision: Int? = 3
+
+    mutating func addPresets() {
+        for preset in MouseBinding.presets { addPreset(preset) }
+        presetRevision = 3
+    }
+
+    mutating func upgradePresets() {
+        for index in bindings.indices where bindings[index].physical == .middle || bindings[index].physical == .thumb {
+            for (direction, old, updated) in [
+                (Activation.left, ActionKind.previousApp, ActionKind.spaceLeft),
+                (.right, .launchpad, .spaceRight)
+            ] {
+                let actions = bindings[index].actions(for: direction)
+                if actions.count == 1 && actions[0].kind == old {
+                    bindings[index].setActions([MacroStep(kind: updated)], for: direction)
+                }
+            }
+        }
+        addPresets()
+    }
+
+    @discardableResult
+    mutating func addPreset(_ preset: MouseBinding) -> UUID {
+        if let index = bindings.firstIndex(where: { $0.sharesInput(with: preset) }) {
+            if bindings[index].physical == nil { bindings[index].physical = preset.physical }
+            return bindings[index].id
+        }
+        bindings.append(preset)
+        return preset.id
+    }
+}
+
+struct ControlError: LocalizedError {
+    var message: String
+    var errorDescription: String? { message }
+}
+
+enum NativeTools {
+    static func invoke(_ url: URL, _ arguments: [String]) async throws -> String {
+        try await Task.detached(priority: .userInitiated) {
+            let process = Process()
+            let output = Pipe()
+            process.executableURL = url
+            process.arguments = arguments
+            process.standardOutput = output
+            process.standardError = output
+            try process.run()
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard process.terminationStatus == 0 else {
+                throw ControlError(message: text.isEmpty ? "Comando terminato con codice \(process.terminationStatus)." : text)
+            }
+            return text
+        }.value
+    }
+
+    static func cli(_ arguments: [String]) async throws -> String {
+        guard let url = Bundle.main.url(forAuxiliaryExecutable: "mx-control-cli") else {
+            throw ControlError(message: "Il componente dei controlli macOS manca dall’app.")
+        }
+        return try await invoke(url, arguments)
+    }
+}
+
+@MainActor
+final class MouseControls: ObservableObject {
+    let flow = FlowController()
+    @Published var settings: UserSettings {
+        didSet {
+            if settings.enabled != oldValue.enabled { resetInput() }
+            save()
+        }
+    }
+    @Published var selection: UUID?
+    @Published var learning: UUID? {
+        didSet {
+            resetInput()
+            timeout?.cancel()
+            timeout = nil
+            if learning != nil {
+                timeout = Task { [weak self] in
+                    do { try await Task.sleep(nanoseconds: 12_000_000_000) }
+                    catch { return }
+                    self?.learning = nil
+                    self?.report("Nessun tasto rilevato. Prova con la rotella centrale o un tasto laterale.", error: true)
+                }
+            }
+        }
+    }
+    @Published var connected = false
+    @Published var listening = false
+    @Published var lastButton: String?
+    @Published var lastWheel: Activation?
+    @Published var message = ""
+    @Published var error = false
+    @Published var running = false
+    @Published var shortcutNames: [String] = []
+    @Published var loadingShortcuts = false
+    @Published var pointer: Double?
+    @Published var scroll: Double?
+    @Published var adjusting = false
+    var onStateChange: (() -> Void)?
+
+    private let defaults: UserDefaults
+    private let storageKey = "MXControl.macSettings.v1"
+    private let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(0))
+    private var globalMonitor: Any?
+    private var localMonitor: Any?
+    private var activationObserver: NSObjectProtocol?
+    private var timeout: Task<Void, Never>?
+    private var currentApp: NSRunningApplication?
+    private var previousApp: NSRunningApplication?
+    private var presses: [Int: ButtonPress] = [:]
+    private var middleHeld = false
+    private var middleUsedByWheel = false
+    private var wheelTurn = HorizontalWheelTurn()
+    private let spaces = SpaceNavigator()
+
+    init(defaults: UserDefaults = .standard, monitor: Bool = true) {
+        self.defaults = defaults
+        let saved = defaults.data(forKey: storageKey)
+            .flatMap { try? JSONDecoder().decode(UserSettings.self, from: $0) }
+        var initial = saved ?? UserSettings()
+        if initial.presetRevision != 3 {
+            initial.upgradePresets()
+            if let data = try? JSONEncoder().encode(initial) { defaults.set(data, forKey: storageKey) }
+        }
+        settings = initial
+        selection = initial.bindings.first(where: { $0.physical == .back })?.id ?? initial.bindings.first?.id
+        IOHIDManagerSetDeviceMatching(manager, ["VendorID": 0x046d, "ProductID": 0xb034] as CFDictionary)
+        refreshConnection()
+        guard monitor else { return }
+        trackApps()
+        let mask: NSEvent.EventTypeMask = [.otherMouseDown, .otherMouseDragged, .otherMouseUp, .scrollWheel]
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
+            self?.enqueue(event)
+        }
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+            self?.enqueue(event)
+            return event
+        }
+        listening = globalMonitor != nil
+        if !listening { report("Il monitor dei tasti del mouse non è disponibile.", error: true) }
+    }
+
+    func stop() {
+        flow.stop()
+        if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
+        if let localMonitor { NSEvent.removeMonitor(localMonitor) }
+        if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
+        globalMonitor = nil
+        localMonitor = nil
+        activationObserver = nil
+        listening = false
+    }
+
+    func refreshConnection() {
+        let detected = IOHIDManagerCopyDevices(manager).map { CFSetGetCount($0) > 0 } ?? false
+        if connected != detected { connected = detected }
+    }
+
+    func addBinding() {
+        let binding = MouseBinding(name: "Nuova macro", button: nil, steps: [MacroStep(kind: .missionControl)])
+        settings.bindings.append(binding)
+        selection = binding.id
+        learning = nil
+    }
+
+    func removeBinding(_ id: UUID) {
+        settings.bindings.removeAll { $0.id == id }
+        if learning == id { learning = nil }
+        if selection == id { selection = settings.bindings.first?.id }
+    }
+
+    func restorePresets() {
+        settings.addPresets()
+        selection = selection ?? settings.bindings.first?.id
+        report("Profilo Mac aggiunto agli abbinamenti liberi.")
+    }
+
+    func select(_ physical: PhysicalControl) {
+        if let existing = settings.bindings.first(where: { $0.physical == physical }) {
+            selection = existing.id
+        } else if let preset = MouseBinding.presets.first(where: { $0.physical == physical }) {
+            selection = settings.addPreset(preset)
+        }
+        learning = nil
+    }
+
+    func conflict(for binding: MouseBinding) -> Bool {
+        guard binding.button != nil else { return false }
+        return settings.bindings.contains { $0.id != binding.id && $0.sharesInput(with: binding) }
+    }
+
+    func report(_ text: String, error isError: Bool = false) {
+        message = text
+        error = isError
+    }
+
+    func fetchShortcuts() async {
+        guard !loadingShortcuts else { return }
+        loadingShortcuts = true
+        defer { loadingShortcuts = false }
+        do {
+            let output = try await NativeTools.invoke(URL(fileURLWithPath: "/usr/bin/shortcuts"), ["list"])
+            shortcutNames = output.split(whereSeparator: \.isNewline).map(String.init)
+            if shortcutNames.isEmpty { report("Crea un comando nell’app Comandi Rapidi per usarlo qui.") }
+        } catch {
+            report(error.localizedDescription, error: true)
+        }
+    }
+
+    func readMotion() async {
+        guard !adjusting else { return }
+        adjusting = true
+        defer { adjusting = false }
+        refreshConnection()
+        guard connected else {
+            pointer = nil
+            scroll = nil
+            return
+        }
+        do {
+            pointer = try await motionValue("cursore")
+            scroll = try await motionValue("scroll")
+        } catch {
+            report(error.localizedDescription, error: true)
+        }
+    }
+
+    func setMotion(_ control: String, _ value: Double) async {
+        guard !adjusting else { return }
+        adjusting = true
+        defer { adjusting = false }
+        do {
+            let applied = try await motionValue(control, value)
+            if control == "cursore" { pointer = applied } else { scroll = applied }
+            report("Velocità applicata all’MX Master 3S.")
+        } catch {
+            report(error.localizedDescription, error: true)
+        }
+    }
+
+    func run(_ binding: MouseBinding, activation: Activation, testing: Bool = false) async {
+        guard !running else { return }
+        running = true
+        defer { running = false }
+        do {
+            let steps = binding.actions(for: activation)
+            guard !steps.isEmpty else { throw ControlError(message: "Aggiungi almeno un’azione.") }
+            for step in steps { try validate(step) }
+            var feedback: String?
+            for step in steps {
+                if let result = try await execute(step) { feedback = result }
+            }
+            let result = testing ? "Prova completata" : "Eseguito"
+            report(feedback ?? "\(result) · \(binding.name) · \(activation.title)")
+        } catch {
+            report(error.localizedDescription, error: true)
+        }
+    }
+
+    private nonisolated func enqueue(_ event: NSEvent) {
+        if event.type == .scrollWheel {
+            guard let input = WheelEvent(event) else { return }
+            Task { @MainActor [weak self] in self?.receiveWheel(input) }
+        } else {
+            let input = ButtonEvent(event)
+            Task { @MainActor [weak self] in self?.receive(input) }
+        }
+    }
+
+    private func resetInput() {
+        presses.removeAll()
+        middleHeld = false
+        middleUsedByWheel = false
+        wheelTurn = HorizontalWheelTurn()
+    }
+
+    private func receiveWheel(_ input: WheelEvent) {
+        guard !flow.remote else { return }
+        let binding = settings.bindings.first { $0.physical == .thumbWheel }
+        let flags = input.modifiers.intersection([.option, .shift, .control, .command])
+        let configuredModifier = binding.map {
+            $0.wheelWithoutClick == true && $0.modifier != .none && flags == $0.modifier.flag
+        } ?? false
+        guard input.unphased || middleHeld || configuredModifier else { return }
+        if !connected { refreshConnection() }
+        guard connected else { return }
+        let delta = binding?.reverseWheel == true ? -input.delta : input.delta
+        lastWheel = delta > 0 ? .left : .right
+        guard settings.enabled, learning == nil, let binding else { return }
+        let standalone = binding.wheelWithoutClick == true
+        guard standalone ? flags == binding.modifier.flag : middleHeld && !middleUsedByWheel else { return }
+        guard let activation = wheelTurn.record(delta, timestamp: input.timestamp, precise: input.precise),
+              !binding.actions(for: activation).isEmpty else { return }
+        if middleHeld { middleUsedByWheel = true }
+        dispatch(binding, activation)
+    }
+
+    private func receive(_ input: ButtonEvent) {
+        guard !flow.remote else { return }
+        guard input.button >= 2 else { return }
+        if input.type == .otherMouseDragged {
+            presses[input.button]?.observe(input.position)
+            return
+        }
+        refreshConnection()
+        guard connected else {
+            resetInput()
+            return
+        }
+        if learning != nil {
+            if input.type == .otherMouseUp { learn(input.button) }
+            return
+        }
+        if input.button == 5 { recognizeThumb() }
+        switch input.type {
+        case .otherMouseDown:
+            if input.button == 2 {
+                middleHeld = true
+                middleUsedByWheel = false
+                wheelTurn = HorizontalWheelTurn()
+            }
+            beginPress(input)
+        case .otherMouseUp:
+            if input.button == 2 {
+                middleHeld = false
+                if middleUsedByWheel {
+                    middleUsedByWheel = false
+                    presses.removeValue(forKey: 2)
+                    return
+                }
+            }
+            endPress(input)
+        default: break
+        }
+    }
+
+    private func recognizeThumb() {
+        guard let index = settings.bindings.firstIndex(where: { $0.physical == .thumb && $0.button == nil }) else { return }
+        var binding = settings.bindings[index]
+        binding.button = 5
+        guard !conflict(for: binding) else { return }
+        settings.bindings[index] = binding
+        report("Tasto sotto il pollice rilevato come Tasto 6.")
+    }
+
+    private func learn(_ button: Int) {
+        lastButton = MouseBinding.buttonName(button)
+        guard let learning, let index = settings.bindings.firstIndex(where: { $0.id == learning }) else { return }
+        var binding = settings.bindings[index]
+        binding.button = button
+        guard !conflict(for: binding) else {
+            report("Il sistema usa lo stesso tasto per un’altra assegnazione. Scegli un modificatore o un’app diversa.", error: true)
+            return
+        }
+        settings.bindings[index] = binding
+        self.learning = nil
+        report("Tasto riconosciuto · \(MouseBinding.buttonName(button))")
+    }
+
+    private func beginPress(_ input: ButtonEvent) {
+        presses.removeValue(forKey: input.button)
+        guard settings.enabled, !running else { return }
+        let flags = input.modifiers.intersection([.option, .shift, .control, .command])
+        let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let candidates = settings.bindings.filter { $0.button == input.button && $0.modifier.flag == flags }
+        let specific = candidates.filter { $0.appID != nil && $0.appID == bundleID }
+        let matches = specific.isEmpty ? candidates.filter { $0.appID == nil } : specific
+        guard matches.count == 1, let binding = matches.first else { return }
+        presses[input.button] = ButtonPress(bindingID: binding.id, timestamp: input.timestamp, origin: input.position)
+    }
+
+    private func endPress(_ input: ButtonEvent) {
+        lastButton = MouseBinding.buttonName(input.button)
+        guard let press = presses.removeValue(forKey: input.button),
+              let activation = press.activation(at: input.position, timestamp: input.timestamp),
+              let binding = settings.bindings.first(where: { $0.id == press.bindingID && $0.button == input.button }),
+              !binding.actions(for: activation).isEmpty else { return }
+        dispatch(binding, activation)
+    }
+
+    private func dispatch(_ binding: MouseBinding, _ activation: Activation) {
+        Task {
+            // Let the foreground application finish handling the release.
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            guard self.settings.enabled, self.learning == nil else { return }
+            await self.run(binding, activation: activation)
+        }
+    }
+
+    private func trackApps() {
+        remember(NSWorkspace.shared.frontmostApplication)
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] notification in
+            guard let self,
+                  let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            else { return }
+            let pid = application.processIdentifier
+            Task { @MainActor [weak self] in
+                self?.remember(NSRunningApplication(processIdentifier: pid))
+            }
+        }
+    }
+
+    private func remember(_ application: NSRunningApplication?) {
+        guard let application,
+              application.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+              application.activationPolicy == .regular,
+              application != currentApp else { return }
+        previousApp = currentApp
+        currentApp = application
+    }
+
+    private func validate(_ step: MacroStep) throws {
+        switch step.kind {
+        case .folder, .application:
+            var directory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: step.argument, isDirectory: &directory),
+                  directory.boolValue else {
+                throw ControlError(message: "Scegli una risorsa esistente per «\(step.kind.title)».")
+            }
+        case .website:
+            guard let url = URL(string: step.argument),
+                  ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
+                  let host = url.host, !host.isEmpty else {
+                throw ControlError(message: "Inserisci un indirizzo completo che inizi con https:// o http://.")
+            }
+        case .shortcut:
+            guard !step.argument.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !step.argument.hasPrefix("-") else {
+                throw ControlError(message: "Seleziona un comando rapido o scrivine il nome.")
+            }
+        case .wait:
+            guard (0.1...10).contains(step.delay) else {
+                throw ControlError(message: "L’attesa deve essere tra 0,1 e 10 secondi.")
+            }
+        default: break
+        }
+    }
+
+    private func execute(_ step: MacroStep) async throws -> String? {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        switch step.kind {
+        case .missionControl:
+            try open(URL(fileURLWithPath: "/System/Applications/Mission Control.app"))
+        case .appExpose, .showDesktop:
+            // The Monterey Mission Control launcher supports 1 for Desktop and 2 for App Exposé.
+            let mode = step.kind == .showDesktop ? "1" : "2"
+            _ = try await NativeTools.invoke(URL(fileURLWithPath: "/usr/bin/open"),
+                ["-n", "-g", "/System/Applications/Mission Control.app", "--args", mode])
+        case .launchpad:
+            let paths = ["/System/Applications/Launchpad.app", "/System/Applications/Apps.app"]
+            guard let path = paths.first(where: { FileManager.default.fileExists(atPath: $0) }) else {
+                throw ControlError(message: "Il programma di avvio delle app non è disponibile.")
+            }
+            try open(URL(fileURLWithPath: path))
+        case .previousApp:
+            let front = NSWorkspace.shared.frontmostApplication
+            let target = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? currentApp : previousApp
+            guard let target, !target.isTerminated, target.activate(options: [.activateIgnoringOtherApps]) else {
+                throw ControlError(message: "Passa tra due app prima di usare questa azione.")
+            }
+        case .spaceLeft, .spaceRight:
+            switch await spaces.move(step.kind == .spaceLeft ? .left : .right) {
+            case .switched:
+                break
+            case .boundary:
+                return step.kind == .spaceLeft ? "Sei già allo Spazio più a sinistra." : "Sei già allo Spazio più a destra."
+            case .chooseInMissionControl:
+                try open(URL(fileURLWithPath: "/System/Applications/Mission Control.app"))
+                return step.kind == .spaceLeft ? "Scegli lo Spazio precedente nella barra in alto." : "Scegli lo Spazio successivo nella barra in alto."
+            }
+        case .downloads:
+            try open(FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+                ?? home.appendingPathComponent("Downloads"))
+        case .desktop:
+            try open(FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+                ?? home.appendingPathComponent("Desktop"))
+        case .application, .folder:
+            try open(URL(fileURLWithPath: step.argument))
+        case .website:
+            if let url = URL(string: step.argument) { try open(url) }
+        case .shortcut:
+            _ = try await NativeTools.invoke(URL(fileURLWithPath: "/usr/bin/shortcuts"), ["run", step.argument])
+        case .wait:
+            try await Task.sleep(nanoseconds: UInt64(step.delay * 1_000_000_000))
+        }
+        return nil
+    }
+
+    private func open(_ url: URL) throws {
+        guard NSWorkspace.shared.open(url) else {
+            throw ControlError(message: "Impossibile aprire \(url.isFileURL ? url.lastPathComponent : url.absoluteString).")
+        }
+    }
+
+    private func motionValue(_ control: String, _ value: Double? = nil) async throws -> Double {
+        let arguments = value.map { [control, String($0)] } ?? [control]
+        let text = try await NativeTools.cli(arguments)
+        guard let field = text.split(whereSeparator: \.isWhitespace).last, let number = Double(field) else {
+            throw ControlError(message: "Il valore di velocità non è disponibile.")
+        }
+        return number
+    }
+
+    private func save() {
+        do {
+            defaults.set(try JSONEncoder().encode(settings), forKey: storageKey)
+            onStateChange?()
+        } catch {
+            report("Salvataggio delle assegnazioni non riuscito.", error: true)
+        }
+    }
+}

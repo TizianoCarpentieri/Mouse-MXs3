@@ -1,0 +1,28 @@
+name: Verifica macOS e Windows
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: cargo fmt --check
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+      - if: runner.os == 'Windows'
+        run: .\target\release\mx-control.exe flow join --help
+      - if: runner.os == 'macOS'
+        run: mac-app/build.sh target/release/mx-control

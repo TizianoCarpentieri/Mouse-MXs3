@@ -1,0 +1,93 @@
+# MX Control
+
+MX Control configura Logitech MX Master 3S con l’account corrente. Include una finestra Mac con macro e gesti, una finestra Windows con i controlli HID++ e il collegamento al Mac, e una CLI Rust condivisa.
+
+## Passaggio al bordo tra Mac e Windows
+
+1. Lascia l’MX Master 3S abbinato al **Mac** e collega entrambi i computer alla stessa rete locale.
+2. Nel Mac apri **MX Control → Flow**, scegli dove si trova il PC e fai clic su **Avvia Flow** e **Copia codice**.
+3. Apri **MX Control** su Windows, incolla il codice nella sezione **Passaggio dal Mac al PC** e fai clic su **Collega al Mac**.
+4. Sul Mac spingi il puntatore oltre il lato scelto del monitor principale. Per tornare attraversa il bordo da cui sei entrato sul PC. Sul mouse puoi anche usare **Ctrl + ⌥ + clic** per riprendere il controllo dal Mac.
+
+Flow inoltra movimento, clic e rotelle con una sessione cifrata Noise e un codice casuale dedicato alla sessione. Il PC apre la connessione verso il Mac. Il mouse rimane sul canale Bluetooth del Mac durante tutto il passaggio, quindi l’opzione Flow funziona anche quando macOS blocca HID++ Bluetooth. Nel caso di disconnessione l’app rilascia la cattura e prova a rilasciare i pulsanti remoti eventualmente premuti. Windows può rifiutare l’input nelle finestre eseguite come amministratore. [SendInput e isolamento UIPI](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput)
+
+Flow usa i bordi dei monitor principali e condivide il mouse. Tastiera, appunti e cambio radio automatico sono fuori da questo percorso. La connessione usa un indirizzo IPv4 locale del Mac. Se il PC non raggiunge quell’indirizzo, verifica la rete e scegli nel menu **Indirizzo del Mac** l’interfaccia raggiungibile dal PC.
+
+## App Mac
+
+Apri **MX Control.app** con un doppio clic nel Finder. Il pacchetto [macOS Intel](dist/MX-Control-macOS-Intel.zip) contiene il bundle locale per Monterey o successivo. In **Tasti e macro** scegli a sinistra il tasto da modificare. A destra seleziona **Clic breve**, **Pressione lunga**, oppure una delle quattro direzioni. Quindi apri il menu dell’azione già presente o premi **Aggiungi azione**. **Prova** esegue le azioni della scheda selezionata e ogni modifica si salva da sola.
+
+Per esempio, seleziona **Laterale Avanti → Pressione lunga**, poi cambia **Finestre dell’app (Exposé)** in **Launchpad**. Il clic breve di questo tasto continuerà ad aprire Download. Le pressioni lunghe durano almeno 0,45 secondi e le macro partono al rilascio. Per i gesti, tieni il tasto premuto, muovi il mouse e rilascia.
+
+| Controllo | Clic breve | Pressione lunga | Movimento con il tasto premuto |
+| --- | --- | --- | --- |
+| Laterale Indietro | App precedente | Mission Control | Personalizzabile |
+| Laterale Avanti | Apri Download | Finestre dell’app (Exposé) | Personalizzabile |
+| Clic della rotella | Clic centrale normale | Mostra Scrivania | ↑ Mission Control, ↓ Exposé, ← Spazio precedente, → Spazio successivo |
+| Sotto il pollice | Mission Control | Mostra Scrivania | Stessi gesti del clic della rotella dopo il rilevamento |
+| Rotellina del pollice | Scorrimento orizzontale | — | Con la rotella centrale premuta, gira la rotellina per scegliere lo Spazio precedente o successivo |
+| Sopra la rotella | Cambio modalità MagSpeed del mouse | Personalizzabile se rilevato | Personalizzabile se rilevato |
+
+Per cambiare Spazio come con lo swipe orizzontale del trackpad, **tieni premuta la rotella centrale, sposta tutto il mouse a sinistra o a destra, poi rilascia**. MX Control prova a portare davanti una finestra nello Spazio adiacente e verifica che sia visibile. Quando questo percorso non riesce, per esempio su uno Spazio senza finestre, apre Mission Control. Se nessuno Spazio è presente in quella direzione, lo indica senza avvolgere la sequenza. [Navigare tra gli Spazi in macOS](https://support.apple.com/guide/mac-help/mh14112/mac)
+
+In **Tasti e macro → Rotellina del pollice**, scegli l’azione separatamente per **← Sinistra** e **→ Destra**. Scegli **Rotellina da sola** per usare la rotazione senza tenere premuto il clic centrale. Se il verso fisico è invertito, usa **Inverti sinistra e destra**. La modalità con clic centrale riconosce una rotazione per pressione e lascia lo scorrimento orizzontale disponibile quando usi la rotellina da sola. Lo scorrimento originale può arrivare anche all’app in uso.
+
+Il tasto nascosto sotto il pollice si associa al primo evento **Tasto 6** inviato da macOS. Puoi usare **Rileva tasto** per un altro numero. Se su Bluetooth il tasto compare solo sul canale HID++ protetto, l’app non riceve la pressione con i permessi attuali. **Mappa del mouse** mostra anche i due clic principali, Easy-Switch e l’interruttore. Per lo zoom puoi impostare Ctrl + rotella in **Puntatore e scroll → Apri Zoom di macOS**. [Gesti Apple](https://support.apple.com/en-gb/102482) · [Controlli e rotelle dell’MX Master 3S](https://support.logi.com/hc/en-us/articles/8335872639767-Getting-Started-MX-Master-3S-for-Mac) · [Zoom di macOS](https://support.apple.com/guide/mac-help/mchl779716b8/mac)
+
+Con **+** puoi aggiungere un’altra assegnazione e limitarla a una singola app. Le azioni possono aprire app, cartelle o siti, eseguire un comando in **Comandi Rapidi**, oppure attendere prima del passaggio successivo. I preset precedenti con ⌥ e le associazioni già salvate sono conservati durante l’aggiornamento.
+
+Il clic originale arriva anche all’app in uso. Se interferisce con una macro, seleziona un modificatore. Mentre l’MX Master 3S è collegato, un altro mouse con gli stessi numeri dei tasti può attivare quelle macro. Le macro assegnano azioni ai gesti del mouse. Pinch e rotazione multitouch rimangono gesti del trackpad. [Monitoraggio eventi AppKit](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/EventOverview/MonitoringEvents/MonitoringEvents.html)
+
+In **Puntatore e scroll** puoi regolare le velocità del mouse Bluetooth per la sessione corrente. Se chiudi la finestra, puoi riaprirla, sospendere le macro o uscire dall’icona del mouse nella barra dei menu.
+
+## Terminale su Mac
+
+Apri il programma da questa cartella nel Terminale.
+
+```bash
+./dist/mx-control-mac
+```
+
+Il prompt accetta `help`, `esci` e questi comandi. Puoi passarli anche direttamente all’eseguibile.
+
+| Comando | Risultato |
+| --- | --- |
+| `list` | Rileva l’MX Master 3S Bluetooth e i ricevitori Bolt. |
+| `cursore` | Legge la velocità del puntatore per l’MX Master 3S Bluetooth. |
+| `cursore 0.75` | Imposta la velocità del puntatore per il mouse. |
+| `scroll` | Legge la velocità di scorrimento per il mouse. |
+| `scroll 0.375` | Imposta la velocità di scorrimento per il mouse. |
+
+`cursore` e `scroll` applicano un valore macOS da 0 a 3 al dispositivo Bluetooth, nella sessione corrente. Il valore può tornare alla preferenza di sistema dopo una riconnessione o un nuovo accesso. Il Mac con Monterey ha rilevato l’MX Master 3S e ha applicato e confermato entrambe le regolazioni senza modificare i permessi.
+
+Su questo Mac, la configurazione avanzata del mouse via Bluetooth richiede che macOS abbia già autorizzato Monitoraggio input. Il programma controlla quel permesso prima di accedere alla connessione HID++. Un Logi Bolt già abbinato può dare accesso alla collezione USB dedicata. Questo percorso resta da provare con un ricevitore. [Permessi Logitech su macOS Monterey](https://support.logi.com/hc/en-001/articles/360023203954-Logitech-Options-permission-prompts-on-macOS-Monterey-macOS-Big-Sur-macOS-Catalina-and-macOS-Mojave)
+
+## Sul PC Windows 11
+
+Apri [MX Control per Windows x64](dist/mx-control-windows-x64.exe), oppure [la build ARM64](dist/mx-control-windows-arm64.exe) su un PC Windows con processore ARM. Sono eseguibili portatili. La finestra contiene **Collega al Mac** e i comandi **Stato mouse**, **Imposta DPI** e **Modalità della rotella**.
+
+Per configurare l’hardware direttamente su Windows, seleziona un canale libero con il pulsante Easy-Switch sotto il mouse. Tienilo premuto per tre secondi, poi seleziona **MX Master 3S** nelle impostazioni Bluetooth del PC. Conserva il canale del Mac e riattivalo per usare Flow. I comandi da terminale restano accessibili passando gli argomenti, per esempio `.\mx-control-windows-x64.exe status`. L’editor dei gesti personalizzati è nella versione macOS. La prova finale con il mouse fisico sul PC va fatta dopo l’abbinamento. [Guida Logitech all’abbinamento](https://support.logi.com/hc/en-us/articles/5218056588311-Getting-Started-MX-Master-3S)
+
+## Comandi HID++
+
+Questi comandi richiedono un canale HID++ accessibile e leggono o modificano le impostazioni del firmware.
+
+| Comando | Risultato |
+| --- | --- |
+| `status`, `battery` | Stato della connessione e della batteria. |
+| `dpi`, `dpi --valori`, `dpi 1200` | Legge, elenca o imposta la risoluzione hardware. |
+| `wheel`, `wheel ratchet`, `wheel free` | Legge o imposta la modalità della rotella. |
+| `wheel smart --soglia 20` | Imposta SmartShift con una soglia tra 1 e 49. |
+| `gesture --secondi 15` | Mostra pressione, rilascio e movimento durante il tasto pollice. Ripristina la configurazione alla fine o con Ctrl+C. |
+| `hosts`, `switch 2` | Elenca i canali Easy-Switch e invia una richiesta di passaggio a un canale abbinato. La riconnessione si verifica sul computer di destinazione. |
+| `features` | Elenca le funzioni annunciate dal firmware. |
+
+Con più interfacce usa il numero indicato da `list`, ad esempio `status --endpoint 1`. Se un ricevitore ha più MX Master 3S attivi, indica anche il suo slot con `--bolt-device 1`. Lo slot sul ricevitore e il canale Easy-Switch sono due impostazioni distinte.
+
+## Compilazione
+
+Con una toolchain Rust stabile e gli strumenti di compilazione locali, esegui `cargo build --release --locked` su macOS o Windows e `cargo test --locked` per i test di protocollo.
+
+Su macOS, `mac-app/build.sh target/release/mx-control` crea il bundle con il binario Rust e Swift. Il bundle è firmato ad hoc per l’uso locale.
+
+Riferimenti tecnici. [HIDAPI](https://docs.rs/hidapi/latest/hidapi/) · [Comandi HID++ documentati in Solaar](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/settings_templates.py) · [Lettura di batteria, tasti e canali in Solaar](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/hidpp20.py)
