@@ -5,11 +5,13 @@ MX Control configura Logitech MX Master 3S con l’account corrente. Include una
 ## Passaggio al bordo tra Mac e Windows
 
 1. Lascia l’MX Master 3S abbinato al **Mac** e collega entrambi i computer alla stessa rete locale.
-2. Nel Mac apri **MX Control → Flow**, scegli dove si trova il PC e fai clic su **Avvia Flow** e **Copia codice**.
-3. Apri **MX Control** su Windows, incolla il codice nella sezione **Passaggio dal Mac al PC** e fai clic su **Collega al Mac**.
+2. Nel Mac apri **MX Control → Flow**, scegli dove si trova il PC e fai clic su **Avvia Flow**. L’app mostra l’**Indirizzo Mac** e il **PIN** a sei cifre.
+3. Apri **MX Control** su Windows. Digita indirizzo e PIN nei rispettivi campi e fai clic su **Collega al Mac**.
 4. Sul Mac spingi il puntatore oltre il lato scelto del monitor principale. Per tornare attraversa il bordo da cui sei entrato sul PC. Sul mouse puoi anche usare **Ctrl + ⌥ + clic** per riprendere il controllo dal Mac.
 
-Flow inoltra movimento, clic e rotelle con una sessione cifrata Noise e un codice casuale dedicato alla sessione. Il PC apre la connessione verso il Mac. Il mouse rimane sul canale Bluetooth del Mac durante tutto il passaggio, quindi l’opzione Flow funziona anche quando macOS blocca HID++ Bluetooth. Nel caso di disconnessione l’app rilascia la cattura e prova a rilasciare i pulsanti remoti eventualmente premuti. Windows può rifiutare l’input nelle finestre eseguite come amministratore. [SendInput e isolamento UIPI](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput)
+Il PIN è valido mentre Flow è attivo. Dopo ripetuti tentativi errati, riavvia Flow sul Mac per ottenere un nuovo PIN. La voce **Codice per la versione precedente** mostra l’invito lungo usato dalle vecchie build Windows. Il pulsante di copia scrive negli appunti del Mac.
+
+Flow inoltra movimento, clic e rotelle con una sessione cifrata Noise. L’abbinamento con PIN usa uno scambio SPAKE2, confermato dal canale cifrato. Il PC apre la connessione verso il Mac. Il mouse rimane sul canale Bluetooth del Mac durante tutto il passaggio, quindi l’opzione Flow funziona anche quando macOS blocca HID++ Bluetooth. Nel caso di disconnessione l’app rilascia la cattura e prova a rilasciare i pulsanti remoti eventualmente premuti. Windows può rifiutare l’input nelle finestre eseguite come amministratore. [SendInput e isolamento UIPI](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput)
 
 Flow usa i bordi dei monitor principali e condivide il mouse. Tastiera, appunti e cambio radio automatico sono fuori da questo percorso. La connessione usa un indirizzo IPv4 locale del Mac. Se il PC non raggiunge quell’indirizzo, verifica la rete e scegli nel menu **Indirizzo del Mac** l’interfaccia raggiungibile dal PC.
 

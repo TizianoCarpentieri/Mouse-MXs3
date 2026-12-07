@@ -61,6 +61,9 @@ final class FlowController: ObservableObject {
     @Published var address = ""
     @Published var side: FlowSide = .right
     @Published private(set) var code = ""
+    @Published private(set) var manualAddress = ""
+    @Published private(set) var pin = ""
+    @Published private(set) var copyFeedback = ""
     @Published private(set) var message = "Avvia Flow dopo aver collegato Mac e PC alla stessa rete."
     @Published private(set) var active = false
     @Published private(set) var connected = false
@@ -195,12 +198,20 @@ final class FlowController: ObservableObject {
         active = false
         connected = false
         code = ""
+        manualAddress = ""
+        pin = ""
+        copyFeedback = ""
         if let status { message = status }
     }
 
-    func copyCode() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(code, forType: .string)
+    func copyCode(to clipboard: NSPasteboard = .general) {
+        guard !code.isEmpty else { return }
+        clipboard.clearContents()
+        if clipboard.setString(code, forType: .string), clipboard.string(forType: .string) == code {
+            copyFeedback = "Copiato negli appunti del Mac. Per collegare il PC puoi digitare indirizzo e PIN."
+        } else {
+            copyFeedback = "Il Mac non ha confermato la copia. Usa indirizzo e PIN sul PC."
+        }
     }
 
     private func installMonitors() {
@@ -241,7 +252,13 @@ final class FlowController: ObservableObject {
             switch type {
             case "invitation":
                 code = payload["code"] as? String ?? ""
-                message = "Incolla il codice nella finestra MX Control sul PC."
+                manualAddress = payload["manual_address"] as? String ?? ""
+                pin = payload["pin"] as? String ?? ""
+                copyFeedback = ""
+                message = "Scrivi indirizzo e PIN in MX Control sul PC."
+            case "pin_locked":
+                pin = ""
+                message = "Troppi tentativi. Premi Ferma Flow e Avvia Flow per un nuovo PIN."
             case "connected":
                 connected = true
                 message = "PC collegato. Spingi il puntatore oltre il bordo scelto."
@@ -260,7 +277,7 @@ final class FlowController: ObservableObject {
                 edgeTimer?.invalidate()
                 edgeTimer = nil
                 releaseCapture()
-                message = "PC disconnesso. Puoi riusare il codice finché Flow è attivo."
+                message = "PC disconnesso. Puoi ricollegarlo finché Flow è attivo."
             default: break
             }
         }
@@ -446,14 +463,25 @@ struct FlowPane: View {
                         .disabled(!flow.active && flow.address.isEmpty)
                         Button("Aggiorna rete") { flow.refreshAddresses() }.disabled(flow.active)
                     }
-                    if !flow.code.isEmpty {
-                        HStack {
-                            SecureField("Codice Flow", text: .constant(flow.code))
-                            Button("Copia codice") { flow.copyCode() }
+                    if !flow.pin.isEmpty {
+                        HStack(alignment: .top, spacing: 30) {
+                            pairingValue("Indirizzo Mac", flow.manualAddress)
+                            pairingValue("PIN", flow.pin)
                         }
-                        Text("Apri MX Control sul PC e incolla il codice. Il codice resta valido finché Flow è attivo.")
+                        Text("Digita questi due valori su Windows e premi Collega al Mac.")
                             .font(.caption)
                             .foregroundColor(.secondary)
+                    }
+                    if !flow.code.isEmpty {
+                        DisclosureGroup("Codice per la versione precedente") {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(flow.code).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                                Button("Copia codice sul Mac") { flow.copyCode() }
+                                if !flow.copyFeedback.isEmpty {
+                                    Text(flow.copyFeedback).font(.caption).foregroundColor(.secondary)
+                                }
+                            }
+                        }
                     }
                 }
                 .padding(16)
@@ -468,5 +496,12 @@ struct FlowPane: View {
             .frame(maxWidth: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func pairingValue(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.caption).foregroundColor(.secondary)
+            Text(value).font(.system(.title2, design: .monospaced)).textSelection(.enabled)
+        }
     }
 }

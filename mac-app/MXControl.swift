@@ -64,6 +64,7 @@ final class MXControlApp: NSObject, NSApplicationDelegate {
         controls.onStateChange = { [weak self] in self?.updateStatusMenu() }
         updateStatusMenu()
         showWindow()
+        if CommandLine.arguments.contains("--start-flow") { controls.flow.start() }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -111,7 +112,7 @@ private enum Page: String, CaseIterable {
 
 private struct ControlWindow: View {
     @ObservedObject var controls: MouseControls
-    @State private var page: Page = .buttons
+    @State private var page: Page = CommandLine.arguments.contains("--start-flow") ? .flow : .buttons
 
     var body: some View {
         VStack(spacing: 0) {

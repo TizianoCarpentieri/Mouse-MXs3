@@ -1,6 +1,6 @@
 [package]
 name = "mx-control"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 rust-version = "1.85"
 description = "Controllo locale per Logitech MX Master 3S"
@@ -15,6 +15,7 @@ hidapi = { version = "2.6.7", features = ["macos-shared-device", "windows-native
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 snow = "0.9.6"
+spake2 = "0.4"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

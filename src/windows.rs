@@ -187,7 +187,8 @@ enum UiEvent {
 
 struct Ui {
     instance: HINSTANCE,
-    code: HWND,
+    destination: HWND,
+    pin: HWND,
     flow_status: HWND,
     hardware_status: HWND,
     dpi: HWND,
@@ -222,7 +223,8 @@ pub fn show() -> Result<()> {
     let (write, events) = mpsc::channel();
     let mut ui = Box::new(Ui {
         instance: module,
-        code: null_mut(),
+        destination: null_mut(),
+        pin: null_mut(),
         flow_status: null_mut(),
         hardware_status: null_mut(),
         dpi: null_mut(),
@@ -268,8 +270,10 @@ pub fn show() -> Result<()> {
             break;
         }
         unsafe {
-            TranslateMessage(&message);
-            DispatchMessageW(&message);
+            if IsDialogMessageW(window, &message) == 0 {
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
         }
     }
     Ok(())
@@ -330,18 +334,35 @@ impl Ui {
         self.control(
             window,
             "STATIC",
-            "Avvia Flow sul Mac e incolla qui il codice di collegamento.",
+            "Avvia Flow sul Mac e scrivi l'indirizzo e il PIN che appaiono.",
             0,
             0,
             [20, 43, 510, 20],
         );
-        self.code = self.control(
+        self.control(
+            window,
+            "STATIC",
+            "Indirizzo Mac (o codice MX1-…)",
+            0,
+            0,
+            [20, 66, 330, 18],
+        );
+        self.control(window, "STATIC", "PIN", 0, 0, [380, 66, 150, 18]);
+        self.destination = self.control(
             window,
             "EDIT",
             "",
-            WS_TABSTOP | ES_AUTOHSCROLL as u32 | ES_PASSWORD as u32,
+            WS_TABSTOP | ES_AUTOHSCROLL as u32,
             0,
-            [20, 70, 510, 25],
+            [20, 86, 345, 25],
+        );
+        self.pin = self.control(
+            window,
+            "EDIT",
+            "",
+            WS_TABSTOP | ES_NUMBER as u32,
+            0,
+            [380, 86, 150, 25],
         );
         self.connect = self.control(
             window,
@@ -349,7 +370,7 @@ impl Ui {
             "Collega al Mac",
             WS_TABSTOP,
             CONNECT,
-            [20, 105, 145, 28],
+            [20, 120, 145, 28],
         );
         self.disconnect = self.control(
             window,
@@ -357,15 +378,15 @@ impl Ui {
             "Disconnetti",
             WS_TABSTOP,
             DISCONNECT,
-            [175, 105, 115, 28],
+            [175, 120, 115, 28],
         );
         self.flow_status = self.control(
             window,
             "STATIC",
-            "In attesa del codice dal Mac.",
+            "In attesa dell'indirizzo e del PIN del Mac.",
             0,
             0,
-            [20, 144, 510, 46],
+            [20, 156, 510, 46],
         );
         self.control(
             window,
@@ -440,9 +461,10 @@ impl Ui {
     fn command(&mut self, command: usize) {
         match command {
             CONNECT if self.flow.is_none() => {
-                let code = field(self.code);
-                if code.trim().is_empty() {
-                    label(self.flow_status, "Incolla il codice mostrato sul Mac.");
+                let destination = field(self.destination);
+                let pin = field(self.pin);
+                if destination.trim().is_empty() {
+                    label(self.flow_status, "Scrivi l'indirizzo Mac mostrato in Flow.");
                     return;
                 }
                 self.stop.store(false, Ordering::Relaxed);
@@ -454,7 +476,7 @@ impl Ui {
                     EnableWindow(self.disconnect, 1);
                 }
                 self.flow = Some(thread::spawn(move || {
-                    let result = flow::join(&code, &stop, |message| {
+                    let result = flow::join(&destination, &pin, &stop, |message| {
                         let _ = write.send(UiEvent::FlowStatus(message.to_owned()));
                     });
                     let message = result.map_or_else(
