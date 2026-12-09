@@ -1,4 +1,5 @@
 import AppKit
+import AudioToolbox
 import CoreGraphics
 
 @MainActor
@@ -21,6 +22,7 @@ final class MacChords {
 
     func start() -> Bool {
         guard tap == nil else { return true }
+        guard CGPreflightListenEventAccess(), CGPreflightPostEventAccess() else { return false }
         let kinds: [CGEventType] = [
             .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp,
             .rightMouseDragged, .otherMouseDragged, .mouseMoved, .scrollWheel
@@ -30,13 +32,12 @@ final class MacChords {
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
             eventsOfInterest: mask, callback: { _, kind, event, context in
                 guard let context else { return Unmanaged.passUnretained(event) }
-                return MainActor.assumeIsolated {
-                    Unmanaged<MacChords>.fromOpaque(context).takeUnretainedValue().handle(kind, event)
-                }
+                return Unmanaged<MacChords>.fromOpaque(context).takeUnretainedValue().handle(kind, event)
             }, userInfo: Unmanaged.passUnretained(self).toOpaque()
         ), let stream = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0) else { return false }
         tap = port
         source = stream
+        // The event tap callback runs on the main thread, including when a menu is open.
         CFRunLoopAddSource(CFRunLoopGetMain(), stream, .commonModes)
         CGEvent.tapEnable(tap: port, enable: true)
         return true
@@ -206,6 +207,89 @@ final class MacChords {
     }
 }
 
+struct MacVolumeChord {
+    private var start: CGPoint?
+    private var usedBack = false
+    private var usedMiddle = false
+    private var remainder: CGFloat = 0
+
+    mutating func handle(_ event: NSEvent) -> Bool {
+        switch event.type {
+        case .otherMouseDown where event.buttonNumber == 3:
+            start = event.cgEvent?.location ?? event.locationInWindow
+            usedBack = false
+            remainder = 0
+        case .otherMouseDragged where event.buttonNumber == 3:
+            if let start, !usedBack {
+                let point = event.cgEvent?.location ?? event.locationInWindow
+                if max(abs(point.x - start.x), abs(point.y - start.y)) >= 5 { self.start = nil }
+            }
+        case .otherMouseUp where event.buttonNumber == 3:
+            let used = usedBack
+            start = nil
+            usedBack = false
+            return used
+        case .otherMouseDown where event.buttonNumber == 2 && start != nil:
+            usedBack = true
+            usedMiddle = true
+            OutputVolume.toggleMute()
+            return true
+        case .otherMouseUp where event.buttonNumber == 2 && usedMiddle:
+            usedMiddle = false
+            return true
+        case .scrollWheel where start != nil:
+            let vertical = event.scrollingDeltaY
+            guard event.momentumPhase.isEmpty, abs(vertical) > abs(event.scrollingDeltaX) else { return false }
+            let delta = event.isDirectionInvertedFromDevice ? -vertical : vertical
+            let units = event.hasPreciseScrollingDeltas ? delta / 12 : delta
+            if units.sign != remainder.sign { remainder = 0 }
+            remainder += units
+            let steps = Int(max(-4, min(4, remainder)))
+            remainder.formTruncatingRemainder(dividingBy: 1)
+            usedBack = true
+            if steps != 0 { OutputVolume.adjust(steps: steps) }
+            return true
+        default:
+            break
+        }
+        return false
+    }
+}
+
+private enum OutputVolume {
+    static func adjust(steps: Int) {
+        update(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, value: Float32(0)) {
+            max(0, min(1, $0 + Float32(steps) / 16))
+        }
+    }
+
+    static func toggleMute() {
+        update(kAudioDevicePropertyMute, value: UInt32(0)) { $0 == 0 ? 1 : 0 }
+    }
+
+    private static func update<T>(_ selector: AudioObjectPropertySelector, value: T, transform: (T) -> T) {
+        var device = AudioDeviceID(kAudioObjectUnknown)
+        var output = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+                                                mScope: kAudioObjectPropertyScopeGlobal,
+                                                mElement: kAudioObjectPropertyElementMain)
+        var deviceSize = UInt32(MemoryLayout.size(ofValue: device))
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &output, 0, nil, &deviceSize, &device) == noErr,
+              device != kAudioObjectUnknown else { return }
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioDevicePropertyScopeOutput,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var current = value
+        var size = UInt32(MemoryLayout.size(ofValue: current))
+        let result = withUnsafeMutableBytes(of: &current) {
+            AudioObjectGetPropertyData(device, &address, 0, nil, &size, $0.baseAddress!)
+        }
+        guard result == noErr else { return }
+        var updated = transform(current)
+        _ = withUnsafeBytes(of: &updated) {
+            AudioObjectSetPropertyData(device, &address, 0, nil, size, $0.baseAddress!)
+        }
+    }
+}
+
 @MainActor
 final class ModeWatcher {
     var status: (String, Bool) -> Void = { _, _ in }
@@ -246,10 +330,10 @@ final class ModeWatcher {
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             if data.isEmpty { handle.readabilityHandler = nil }
-            DispatchQueue.main.async { self?.receive(data, generation: id) }
+            DispatchQueue.main.async { [weak self] in self?.receive(data, generation: id) }
         }
         process.terminationHandler = { [weak self] _ in
-            DispatchQueue.main.async { self?.terminated(generation: id) }
+            DispatchQueue.main.async { [weak self] in self?.terminated(generation: id) }
         }
         do {
             try process.run()

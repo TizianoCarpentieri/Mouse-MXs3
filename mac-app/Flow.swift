@@ -224,10 +224,10 @@ final class FlowController: ObservableObject {
             .scrollWheel
         ]
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
-            MainActor.assumeIsolated { self?.handle(event) }
+            self?.handle(event)
         }
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
-            MainActor.assumeIsolated { self?.handle(event) }
+            self?.handle(event)
             return event
         }
         screenObserver = NotificationCenter.default.addObserver(

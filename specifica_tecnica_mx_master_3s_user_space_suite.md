@@ -1,5 +1,23 @@
 # Specifica Tecnica e Architetturale: Alternativa User-Space a Logi Options+ per Logitech MX Master 3S
 
+## Stato dell’implementazione
+
+La specifica originale raccoglie obiettivi e proposte. Per installazione, comandi e preset distribuiti usa il [README](README.md#mappa-del-progetto).
+
+| Area | Implementazione corrente |
+| --- | --- |
+| Applicazioni | [SwiftUI e AppKit](mac-app/MXControl.swift) su Mac, [Win32](src/windows/ui.rs) su Windows e [CLI Rust](src/main.rs) per le operazioni comuni. I pacchetti Mac sono bundle `.app` firmati ad hoc e si avviano con l’account corrente da `~/Applications`. |
+| Profili | [Mac](mac-app/Controls.swift) salva le assegnazioni in `UserDefaults`. [Windows](src/windows/profiles.rs) le salva in `windows.json` nella cartella dati dell’utente. Il preset Mac adatta Finder, Istantanea schermo e la rotellina per Safari, Chrome ed Edge. Il cambio scheda usa Automazione verso il browser. |
+| Tasti e accordi su Mac | AppKit osserva gli eventi disponibili all’account standard. [Il volume e il muto](mac-app/Chords.swift) possono usare CoreAudio senza catturare gli eventi. Gli accordi che bloccano o riscrivono i clic e lo scorrimento usano un event tap attivo. |
+| Commutazione del mouse | [MagSpeed](src/mouse.rs) usa il comando HID++ `ChangeHost` e cambia l’host associato al mouse. [Flow](src/flow.rs) è una connessione TCP avviata da Windows verso il Mac, con PIN SPAKE2 e sessione Noise. Il mouse resta associato al Mac e vengono inoltrati i suoi eventi. |
+
+### Verifiche e prove aperte
+
+- **Monterey Intel, account standard e MX Master 3S Bluetooth.** L’app si apre dal Finder. Il mouse è rilevato e la CLI legge e applica i valori di puntatore e scorrimento. Il test dell’accordo volume ha modificato e ripristinato il livello dell’uscita integrata. L’apertura non esclusiva di `IOHIDDeviceOpen` ha restituito `not permitted`. La rilevazione del dispositivo tramite AppKit o IOKit e l’apertura del canale HID++ sono verifiche distinte. [IOHIDDeviceOpen](https://developer.apple.com/documentation/iokit/1588670-iohiddeviceopen)
+- **Cambio canale.** L’utente ha verificato il passaggio Windows → Mac con MagSpeed. Mac → Windows via Bluetooth è bloccato su questo account dall’accesso HID++. Resta da provare il ritorno via Logi Bolt con un ricevitore già abbinato.
+- **Flow.** I test di protocollo coprono abbinamento e inoltro. Sul Mac è stata verificata la generazione del PIN in locale. L’utente ha riportato scarsa fluidità sul PC e le macro Windows che dipendono da HID++ richiedono il mouse collegato direttamente. Una prova al bordo con entrambi i computer resta aperta.
+- **Preset dei browser.** Gli script per Safari e Chrome sono stati compilati su Monterey. Restano da verificare il cambio scheda dopo il consenso Automazione in una sessione reale e il percorso con Edge.
+
 ## 1. Panoramica e Obiettivi Architetturali
 Il presente documento definisce le specifiche funzionali, i protocolli hardware a basso livello e i vincoli di sistema operativo per progettare e sviluppare un'applicazione desktop cross-platform (**Windows 11** e **macOS 12 Monterey o successivi**) dedicata alla gestione avanzata del mouse **Logitech MX Master 3S** (connesso via Bluetooth Low Energy o ricevitore Logi Bolt).
 
@@ -19,20 +37,19 @@ Il Logitech MX Master 3S utilizza il protocollo proprietario **Logitech HID++ 2.
 * **Connessione tramite Ricevitore USB Logi Bolt (VID `0x046D`, PID `0xC548`):**
   * Il dongle espone più interfacce USB HID. Le interfacce Mouse/Tastiera standard sono bloccate in modo esclusivo dal sistema operativo per motivi di sicurezza, **ma** il dongle espone una *Vendor-Defined HID Collection* specifica (Usage Page `0xFF00` o `0xFF43`) dedicata ai report HID++ (Short `0x10`, Long `0x11`).
   * **Windows 11 (`hid.dll` / Win32 HID API):** Consente l'apertura in lettura/scrittura (`CreateFile` con `FILE_SHARE_READ | FILE_SHARE_WRITE`) delle collection Vendor-Defined da un normale processo utente **senza UAC**.
-  * **macOS 12+ (`IOHIDManager`):** Consente l'apertura non esclusiva (`kIOHIDOptionsTypeNone`) delle collection Vendor-Defined in user-space senza root.
+  * **macOS 12+ (`IOHIDManager`):** L’implementazione prova ad aprire la collezione USB vendor-defined in modo non esclusivo (`kIOHIDOptionsTypeNone`). L’esito con Logi Bolt su Monterey e account standard è una prova aperta.
 
 * **Connessione diretta Bluetooth Low Energy (BLE - PID `0xB034`):**
   * Su BLE, MX Master 3S comunica tramite **HOGP (HID Over GATT Profile, UUID `0x1812`)**. Qui risiede una criticità fondamentale tra i due OS:
   * **Windows 11:** Il driver di sistema `HidBthLE` mappa le caratteristiche GATT Report in collezioni HID standard. Le collezioni Vendor-Defined HID++ (`UsagePage >= 0xFF00`) sono accessibili tramite le classiche API Win32 `HidD_*` / `WriteFile` / `ReadFile` (o `Windows.Devices.HumanInterfaceDevice`) direttamente in user-space, **senza privilegi admin**. *(Nota: l'accesso GATT diretto all'UUID `0x1812` tramite API WinRT BLE è bloccato da Windows, bisogna obbligatoriamente passare dallo stack Win32 HID).*
-  * **macOS 12+:** `CoreBluetooth` blocca a livello di sistema l'accesso diretto al servizio GATT HID (`0x1812`). Tuttavia, il driver Bluetooth di macOS espone il dispositivo a `IOHIDManager`. Le collezioni HID++ Vendor-Defined sono visibili e scrivibili tramite `IOHIDDeviceSetReport` / `IOHIDDeviceRegisterInputReportCallback` in user-space.
-  * **ATTENZIONE (Vincolo TCC su macOS):** Su macOS 12+, invocare `IOHIDManagerOpen` su un dispositivo classificato come Mouse/Tastiera può far scattare la richiesta del permesso **Monitoraggio Input (Input Monitoring)**. Inoltre, se l'app è eseguita in *App Sandbox*, l'accesso IOHID arbitrario è bloccato: **l'applicazione macOS NON deve essere Sandboxed** (distribuita fuori dal Mac App Store, firmata con Developer ID e Notarizzata da Apple).
+  * **macOS 12+:** il driver Bluetooth espone il dispositivo a `IOHIDManager`. Sul Mac Monterey verificato la collezione è rilevabile e `IOHIDDeviceOpen` richiede Monitoraggio input. L’accesso ai report presuppone che l’apertura sia riuscita. Il bundle distribuito usa la firma ad hoc.
 
 ### 2.2 Permessi macOS (TCC) vs Privilegi di Amministratore
 È essenziale distinguere tra *privilegi di amministratore UNIX (`root`)* e *consenso utente TCC (Transparency, Consent, and Control)* su macOS 12+:
-1. **Accessibilità (`AXIsProcessTrusted`):** Obbligatorio per intercettare e bloccare/rimappare i click dei tasti (`CGEventTap` in modalità attiva `kCGHIDEventTap`) e per muovere/nascondere il cursore (funzione Flow).
-2. **Monitoraggio Input (`IOHIDCheckAccess`):** Richiesto se si leggono eventi HID grezzi globali. *(Ottimizzazione: se usiamo HID++ per "dirottare" i tasti speciali sul canale Vendor-Defined e `CGEventTap` per iniettare macro, spesso basta il solo permesso Accessibilità).*
-3. **Richiede password Admin?** Su macOS 12+, abilitare un'app in *Impostazioni di Sistema > Privacy e Sicurezza > Accessibilità* richiede l'autenticazione dell'utente corrente (Touch ID o password). **Criticità Enterprise:** Se l'utente su macOS ha un account macOS configurato come *Standard* (non-Admin), macOS richiede le credenziali di un account Amministratore per sbloccare il pannello Accessibilità, a meno che un profilo MDM aziendale (PPPC) non pre-autorizzi il Bundle ID. Su account personali (admin di default), basta il Touch ID senza installare nulla a livello di sistema.
-4. **Requisito Code Signing:** macOS associa i permessi TCC all'hash/CDHash della firma digitale dell'eseguibile. **Se il binario non è firmato con un certificato stabile (Apple Developer ID), ad ogni aggiornamento macOS invaliderà i permessi costringendo l'utente a rimuovere e riaggiungere l'app in Accessibilità.**
+
+1. **Cattura e invio di eventi.** [Gli accordi attivi](mac-app/Chords.swift) controllano sia l’autorizzazione alla lettura sia quella all’invio di eventi prima di creare il tap. [Flow](mac-app/Flow.swift) usa monitor AppKit e pannelli di cattura e verifica il risultato delle operazioni sul puntatore.
+2. **Monitoraggio input e HID++.** [La CLI](src/main.rs) controlla `IOHIDCheckAccess` prima di aprire il canale HID++ Bluetooth. Sul Mac di prova l’account standard non può sbloccare il pannello Sicurezza e Privacy. Un profilo gestito può consentire all’utente standard di autorizzare il monitoraggio per un’app specifica. [Controllo dei permessi tramite profili Apple](https://developer.apple.com/documentation/devicemanagement/privacypreferencespolicycontrol/services-data.dictionary/identity)
+3. **Automazione.** Il cambio scheda usa il consenso per inviare Apple Events al browser, distinto dai permessi del tap e di HID++. Dopo un aggiornamento del bundle ad hoc, verifica le autorizzazioni se una funzione protetta smette di rispondere. [Automazione su macOS](https://support.apple.com/guide/mac-help/mchl108e1718/mac)
 
 ### 2.3 Limitazioni User-Space su Windows 11 (UIPI - User Interface Privilege Isolation)
 * Su Windows 11, un processo in user-space (`Medium Integrity Level`) può usare `SetWindowsHookEx(WH_MOUSE_LL)` e `SendInput` senza alcun permesso speciale.
@@ -119,6 +136,8 @@ L'applicazione deve monitorare a impatto zero (< 0.1% CPU, event-driven e non in
 ---
 
 ## 5. Architettura Multi-Device e "Seamless Switch" (Alternativa Superiore a Logi Flow)
+
+Questa sezione descrive la proposta iniziale. Il [percorso Flow distribuito](README.md#passaggio-al-bordo-tra-mac-e-windows) usa indirizzo e PIN e inoltra solo gli eventi del mouse. Il cambio radio è disponibile separatamente tramite MagSpeed sulle connessioni con accesso HID++.
 
 Logi Flow in Options+ soffre storicamente di alta latenza sul bordo dello schermo, disconnessioni frequenti, dipendenza da servizi background pesanti e fallimenti su subnet complesse. Ecco come progettare un sistema **radicalmente superiore**, interamente in user-space.
 

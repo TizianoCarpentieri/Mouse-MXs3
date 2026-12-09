@@ -2,6 +2,13 @@
 
 MX Control configura Logitech MX Master 3S con l’account corrente. Include app native per Windows e macOS con macro e gesti, una CLI Rust per il firmware e Flow per passare dal Mac al PC.
 
+## Mappa del progetto
+
+- [App Mac](#app-mac), [Windows](#sul-pc-windows-11) e [Flow](#passaggio-al-bordo-tra-mac-e-windows) per installazione e uso.
+- [Compilazione](#compilazione) e [workflow CI](.github/workflows/check.yml) per build e verifiche.
+- [Preset Mac](mac-app/Controls.swift) e [preset Windows](src/windows/profiles.rs) per assegnazioni iniziali e profili salvati.
+- [Specifica tecnica](specifica_tecnica_mx_master_3s_user_space_suite.md#stato-dellimplementazione) per architettura, vincoli verificati e prove aperte. [Istruzioni di lavoro](AGENTS.md) per manutenzione e regressioni da controllare.
+
 ## Passaggio al bordo tra Mac e Windows
 
 1. Lascia l’MX Master 3S abbinato al **Mac** e collega entrambi i computer alla stessa rete locale.
@@ -23,34 +30,36 @@ Flow usa i bordi dei monitor principali e condivide il mouse. Tastiera, appunti 
 | Laterale Indietro | Gira la rotella per alzare o abbassare il volume. Premi la rotella per attivare o disattivare il muto. |
 | Laterale Avanti | Gira la rotella per inviare Ctrl + scorrimento. Su Mac abilita il gesto con Ctrl in **Accessibilità → Zoom**. [Zoom di macOS](https://support.apple.com/guide/mac-help/mchl779716b8/mac) |
 
-I clic brevi conservano la propria azione quando non formano un accordo. Puoi attivare o disattivare gli accordi e il cambio canale in **Mouse e rotelle** su Windows e in **Puntatore e scroll** su Mac. Su Mac autorizza **MX Control** in **Privacy e sicurezza → Accessibilità** e **Monitoraggio input**, poi riapri il bundle. I monitor del tasto destro e della rotella ascoltano gli eventi della sessione quando l’MX Master 3S è collegato. Se usi contemporaneamente un altro mouse, anche i suoi eventi possono partecipare a un accordo.
+I clic brevi conservano la propria azione quando non formano un accordo. Puoi attivare o disattivare gli accordi e il cambio canale in **Mouse e rotelle** su Windows e in **Puntatore e scroll** su Mac. Su Mac il volume e il muto funzionano con l’account standard se l’uscita audio li supporta. In questa modalità l’app in uso riceve anche lo scorrimento. Per cambiare app con il destro o usare lo zoom con il laterale Avanti, su Monterey autorizza **MX Control** in **Preferenze di Sistema → Sicurezza e Privacy → Privacy**, sia in **Accessibilità** sia in **Monitoraggio input**, poi esci dall’app e riaprila. Nelle versioni più recenti trovi queste voci in **Impostazioni di Sistema → Privacy e sicurezza**. Se usi contemporaneamente un altro mouse, anche i suoi eventi possono partecipare a un accordo.
 
 ### Cambio computer con MagSpeed
 
-Abbina il **Mac al canale 1** e **Windows al canale 2**. Tieni premuto per almeno **0,55 s** il tasto sopra la rotella, poi rilascia. L’app Windows invia al mouse il cambio verso il canale 1, l’app Mac verso il canale 2. Il clic breve conserva il cambio modalità della rotella. Questa funzione usa direttamente **Easy-Switch** del mouse. Flow rimane disponibile per il passaggio al bordo via rete locale.
+Abbina il **Mac al canale 1** e **Windows al canale 2**. Tieni premuto per almeno **0,55 s** il tasto sopra la rotella, poi rilascia. L’app Windows invia al mouse il cambio verso il canale 1, l’app Mac verso il canale 2. Il clic breve conserva il cambio modalità della rotella. Su Mac il cambio via MagSpeed richiede l’accesso HID++ al mouse. Se macOS blocca HID++ su Bluetooth, premi brevemente **Easy-Switch** sotto il mouse per cambiare canale, oppure usa **Flow** per passare al bordo via rete locale. [Guida Logitech a Easy-Switch](https://support.logi.com/hc/en-us/articles/5218056588311-Getting-Started-MX-Master-3S)
 
 ## App Mac
 
-Estrai il pacchetto [macOS Intel](dist/MX-Control-macOS-Intel.zip) o [macOS Apple Silicon](dist/MX-Control-macOS-AppleSilicon.zip) e fai doppio clic su **MX Control.app** nel Finder. Il bundle si avvia direttamente come app, anche quando deve leggere il mouse via HID++. Richiede Monterey o successivo. In **Tasti e macro** scegli a sinistra il tasto da modificare. A destra seleziona **Clic breve**, **Pressione lunga**, oppure una delle quattro direzioni. Quindi apri il menu dell’azione già presente o premi **Aggiungi azione**. **Prova** esegue le azioni della scheda selezionata e ogni modifica si salva da sola.
+Estrai il pacchetto [macOS Intel](dist/MX-Control-macOS-Intel.zip) o [macOS Apple Silicon](dist/MX-Control-macOS-AppleSilicon.zip), sposta **MX Control.app** in `~/Applications` e aprila con un doppio clic nel Finder. Per raggiungere la cartella Applicazioni del tuo account usa **Vai → Vai alla cartella** e digita `~/Applications`. Il bundle include il componente HID++ e parte con l’account corrente, senza Terminale o credenziali di amministratore. Richiede Monterey o successivo.
 
-Per esempio, seleziona **Laterale Avanti → Pressione lunga**, poi cambia **Finestre dell’app (Exposé)** in **Launchpad**. Il clic breve di questo tasto continuerà ad aprire Download. Le pressioni lunghe durano almeno 0,45 secondi e le macro partono al rilascio. Per i gesti, tieni il tasto premuto, muovi il mouse e rilascia.
+In **Tasti e macro** scegli a sinistra il tasto da modificare. A destra seleziona **Clic breve**, **Pressione lunga**, oppure una delle quattro direzioni. Quindi apri il menu dell’azione già presente o premi **Aggiungi azione**. **Prova** esegue le azioni della scheda selezionata e ogni modifica si salva da sola.
+
+Le pressioni lunghe durano almeno 0,45 secondi e le macro partono al rilascio. Per i gesti, tieni il tasto premuto, muovi il mouse e rilascia.
 
 | Controllo | Clic breve | Pressione lunga | Movimento con il tasto premuto |
 | --- | --- | --- | --- |
-| Laterale Indietro | App precedente | Mission Control | Personalizzabile |
-| Laterale Avanti | Apri Download | Finestre dell’app (Exposé) | Personalizzabile |
+| Laterale Indietro | Clic originale | Apri Finder | Personalizzabile |
+| Laterale Avanti | Clic originale | Apri Istantanea schermo | Personalizzabile |
 | Clic della rotella | Clic centrale normale | Mostra Scrivania | ↑ Mission Control, ↓ Exposé, ← Spazio precedente, → Spazio successivo |
 | Sotto il pollice | Mission Control | Mostra Scrivania | Stessi gesti del clic della rotella dopo il rilevamento |
-| Rotellina del pollice | Scorrimento orizzontale | — | Con la rotella centrale premuta, gira la rotellina per scegliere lo Spazio precedente o successivo |
+| Rotellina del pollice | Cambia scheda in Safari, Chrome ed Edge. Scorre in orizzontale nelle altre app. | — | Con la rotella centrale premuta, gira la rotellina per scegliere lo Spazio precedente o successivo |
 | Sopra la rotella | Cambio modalità MagSpeed del mouse | Personalizzabile se rilevato | Personalizzabile se rilevato |
 
 Per cambiare Spazio come con lo swipe orizzontale del trackpad, **tieni premuta la rotella centrale, sposta tutto il mouse a sinistra o a destra, poi rilascia**. MX Control prova a portare davanti una finestra nello Spazio adiacente e verifica che sia visibile. Quando questo percorso non riesce, per esempio su uno Spazio senza finestre, apre Mission Control. Se nessuno Spazio è presente in quella direzione, lo indica senza avvolgere la sequenza. [Navigare tra gli Spazi in macOS](https://support.apple.com/guide/mac-help/mh14112/mac)
 
-In **Tasti e macro → Rotellina del pollice**, scegli l’azione separatamente per **← Sinistra** e **→ Destra**. Scegli **Rotellina da sola** per usare la rotazione senza tenere premuto il clic centrale. Se il verso fisico è invertito, usa **Inverti sinistra e destra**. La modalità con clic centrale riconosce una rotazione per pressione e lascia lo scorrimento orizzontale disponibile quando usi la rotellina da sola. Lo scorrimento originale può arrivare anche all’app in uso.
+In **Tasti e macro → Rotellina del pollice**, scegli l’azione separatamente per **← Sinistra** e **→ Destra**. Puoi impostarla per tutte le app o per un browser specifico. Quando macOS lo chiede, consenti a MX Control di controllare il browser in **Privacy → Automazione** per abilitare il cambio scheda. Se il verso fisico è invertito, usa **Inverti sinistra e destra**. Quando tieni premuta la rotella centrale, la macro per cambiare Spazio ha la precedenza. Lo scorrimento originale può arrivare anche all’app in uso. [Automazione su macOS](https://support.apple.com/guide/mac-help/mchl108e1718/mac)
 
 Il tasto nascosto sotto il pollice si associa al primo evento **Tasto 6** inviato da macOS. Puoi usare **Rileva tasto** per un altro numero. Se su Bluetooth il tasto compare solo sul canale HID++ protetto, l’app non riceve la pressione con i permessi attuali. **Mappa del mouse** mostra anche i due clic principali, Easy-Switch e l’interruttore. Per lo zoom puoi impostare Ctrl + rotella in **Puntatore e scroll → Apri Zoom di macOS**. [Gesti Apple](https://support.apple.com/en-gb/102482) · [Controlli e rotelle dell’MX Master 3S](https://support.logi.com/hc/en-us/articles/8335872639767-Getting-Started-MX-Master-3S-for-Mac) · [Zoom di macOS](https://support.apple.com/guide/mac-help/mchl779716b8/mac)
 
-Con **+** puoi aggiungere un’altra assegnazione e limitarla a una singola app. Le azioni possono aprire app, cartelle o siti, eseguire un comando in **Comandi Rapidi**, oppure attendere prima del passaggio successivo. I preset precedenti con ⌥ e le associazioni già salvate sono conservati durante l’aggiornamento.
+Con **+** puoi aggiungere un’altra assegnazione e limitarla a una singola app. Le azioni possono aprire app, cartelle o siti, eseguire un comando in **Comandi Rapidi**, oppure attendere prima del passaggio successivo. L’aggiornamento sostituisce le assegnazioni di fabbrica dei laterali e aggiunge i preset dei browser dove non ci sono conflitti con le assegnazioni salvate.
 
 Il clic originale arriva anche all’app in uso. Se interferisce con una macro, seleziona un modificatore. Mentre l’MX Master 3S è collegato, un altro mouse con gli stessi numeri dei tasti può attivare quelle macro. Le macro assegnano azioni ai gesti del mouse. Pinch e rotazione multitouch rimangono gesti del trackpad. [Monitoraggio eventi AppKit](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/EventOverview/MonitoringEvents/MonitoringEvents.html)
 
@@ -58,7 +67,7 @@ In **Puntatore e scroll** puoi regolare le velocità del mouse Bluetooth per la 
 
 ## Terminale su Mac
 
-Apri il programma da questa cartella nel Terminale.
+Dopo la compilazione Rust, apri la CLI da questa cartella nel Terminale.
 
 ```bash
 ./target/release/mx-control

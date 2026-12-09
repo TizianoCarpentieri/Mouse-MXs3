@@ -2,9 +2,9 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-architecture="$(uname -m)"
-cli="${1:-$root/dist/mx-control-mac}"
-app="$root/dist/MX Control.app"
+architecture="${MX_CONTROL_ARCH:-$(uname -m)}"
+cli="${1:-$root/target/release/mx-control}"
+app="${2:-$root/dist/MX Control.app}"
 
 if [[ ! -x "$cli" ]] || ! lipo "$cli" -verify_arch "$architecture"; then
     echo "Compila mx-control per questa architettura e passa il percorso del binario a build.sh." >&2

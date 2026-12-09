@@ -266,7 +266,7 @@ private struct ControlWindow: View {
                     .foregroundColor(.secondary)
                     .padding(.bottom, 6)
                 ForEach(PhysicalControl.allCases) { physical in
-                    let binding = controls.settings.bindings.first(where: { $0.physical == physical })
+                    let binding = controls.settings.bindings.first(where: { $0.physical == physical && $0.appID == nil })
                     Button {
                         controls.select(physical)
                         page = .buttons
@@ -400,16 +400,7 @@ private struct BindingEditor: View {
                 }
                 .fixedSize()
                 Spacer()
-                Menu {
-                    Button("Tutte le app") {
-                        binding.appID = nil
-                        binding.appName = nil
-                    }
-                    Button("Scegli un’app…") { chooseApp() }
-                } label: {
-                    Label(binding.appName ?? "Tutte le app", systemImage: "square.on.square")
-                }
-                .fixedSize()
+                appScope
             }
             if controls.conflict(for: binding) {
                 Text("Combinazione già assegnata in questo ambito. Cambia tasto o modificatore.")
@@ -435,7 +426,11 @@ private struct BindingEditor: View {
             set: { binding.wheelWithoutClick = $0 }
         )
         return VStack(alignment: .leading, spacing: 11) {
-            Text("Rotellina del pollice").font(.title3.weight(.semibold))
+            HStack {
+                Text("Rotellina del pollice").font(.title3.weight(.semibold))
+                Spacer()
+                appScope
+            }
             Picker("Attivazione", selection: standalone) {
                 Text("Con rotella centrale premuta").tag(false)
                 Text("Rotellina da sola").tag(true)
@@ -461,6 +456,19 @@ private struct BindingEditor: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var appScope: some View {
+        Menu {
+            Button("Tutte le app") {
+                binding.appID = nil
+                binding.appName = nil
+            }
+            Button("Scegli un’app…") { chooseApp() }
+        } label: {
+            Label(binding.appName ?? "Tutte le app", systemImage: "square.on.square")
+        }
+        .fixedSize()
     }
 
     private var stepsCard: some View {
@@ -637,39 +645,8 @@ private struct MotionEditor: View {
                 speed("Scorrimento", systemImage: "arrow.up.and.down", value: $scroll, applied: controls.scroll, command: "scroll")
                 Button("Rileggi i valori") { Task { await controls.readMotion() } }
                     .disabled(controls.adjusting)
-                Divider()
-                Text("Zoom con la rotella").font(.headline)
-                Text("In Accessibilità → Zoom abilita il gesto di scorrimento con modificatore Ctrl. Tieni premuto il laterale Avanti e gira la rotella principale.")
-                    .foregroundColor(.secondary)
-                Button("Apri Zoom di macOS") {
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.universalaccess?Seeing_Zoom") {
-                        NSWorkspace.shared.open(url)
-                    }
-                }
-                Divider()
-                Toggle("Accordi con la rotella principale", isOn: Binding(
-                    get: { controls.settings.mouseChords != false },
-                    set: { controls.settings.mouseChords = $0 }
-                ))
-                Text("Destro e rotella cambiano app. Laterale Indietro e rotella regolano il volume. Con Indietro premuto puoi fare clic sulla rotella per il muto.")
-                    .foregroundColor(.secondary)
-                if controls.settings.enabled && controls.settings.mouseChords != false && !controls.chordMonitorReady && !controls.flow.remote {
-                    Text("Per gli accordi autorizza MX Control in Accessibilità e Monitoraggio input.")
-                        .foregroundColor(.secondary)
-                    HStack {
-                        Button("Apri Accessibilità") { openPrivacy("Privacy_Accessibility") }
-                        Button("Apri Monitoraggio input") { openPrivacy("Privacy_ListenEvent") }
-                        Button("Rileva di nuovo") { controls.refreshInputServices() }
-                    }
-                }
-                Toggle("MagSpeed premuto a lungo per passare a Windows (canale 2)", isOn: Binding(
-                    get: { controls.settings.modeSwitch != false },
-                    set: { controls.settings.modeSwitch = $0 }
-                ))
-                Text(controls.modeStatus).foregroundColor(.secondary)
-                if controls.settings.modeSwitch != false && controls.modeStatus.contains("Monitoraggio input") {
-                    Button("Apri Monitoraggio input") { openPrivacy("Privacy_ListenEvent") }
-                }
+                zoomControls
+                wheelControls
             }
             .frame(maxWidth: 650, alignment: .leading)
             .padding(22)
@@ -679,6 +656,47 @@ private struct MotionEditor: View {
         .task { await controls.readMotion() }
         .onChange(of: controls.pointer) { if let value = $0 { pointer = value } }
         .onChange(of: controls.scroll) { if let value = $0 { scroll = value } }
+    }
+
+    @ViewBuilder private var zoomControls: some View {
+        Divider()
+        Text("Zoom con la rotella").font(.headline)
+        Text("In Accessibilità → Zoom abilita il gesto di scorrimento con modificatore Ctrl. Tieni premuto il laterale Avanti e gira la rotella principale.")
+            .foregroundColor(.secondary)
+        Button("Apri Zoom di macOS") {
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.universalaccess?Seeing_Zoom") {
+                NSWorkspace.shared.open(url)
+            }
+        }
+    }
+
+    @ViewBuilder private var wheelControls: some View {
+        Divider()
+        Toggle("Accordi con la rotella principale", isOn: Binding(
+            get: { controls.settings.mouseChords != false },
+            set: { controls.settings.mouseChords = $0 }
+        ))
+        Text("Destro e rotella cambiano app. Laterale Indietro e rotella regolano il volume. Con Indietro premuto puoi fare clic sulla rotella per il muto.")
+            .foregroundColor(.secondary)
+        if controls.settings.enabled && controls.settings.mouseChords != false && !controls.chordMonitorReady && !controls.flow.remote {
+            Text("Il volume è disponibile con le uscite audio regolabili. Per cambiare app o usare lo zoom con i tasti del mouse, autorizza MX Control in Accessibilità e Monitoraggio input.")
+                .foregroundColor(.secondary)
+            HStack {
+                Button("Apri Accessibilità") { openPrivacy("Privacy_Accessibility") }
+                Button("Apri Monitoraggio input") { openPrivacy("Privacy_ListenEvent") }
+                Button("Rileva di nuovo") { controls.refreshInputServices() }
+            }
+        }
+        Toggle("MagSpeed premuto a lungo per passare a Windows (canale 2)", isOn: Binding(
+            get: { controls.settings.modeSwitch != false },
+            set: { controls.settings.modeSwitch = $0 }
+        ))
+        Text(controls.modeStatus).foregroundColor(.secondary)
+        if controls.settings.modeSwitch != false && controls.modeStatus.contains("Monitoraggio input") {
+            Text("Puoi cambiare canale con Easy-Switch sotto il mouse o usare Flow per passare al PC.")
+                .foregroundColor(.secondary)
+            Button("Apri Monitoraggio input") { openPrivacy("Privacy_ListenEvent") }
+        }
     }
 
     private func openPrivacy(_ pane: String) {
