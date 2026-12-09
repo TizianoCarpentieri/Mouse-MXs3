@@ -128,12 +128,20 @@ impl Binding {
 pub struct Settings {
     pub enabled: bool,
     pub reverse_wheel: bool,
+    #[serde(default = "on_by_default")]
+    pub chords: bool,
+    #[serde(default = "on_by_default")]
+    pub mode_switch: bool,
     pub bindings: Vec<Binding>,
     #[serde(default)]
     defaults_revision: u8,
 }
 
 const DEFAULTS_REVISION: u8 = 1;
+
+fn on_by_default() -> bool {
+    true
+}
 
 impl Default for Settings {
     fn default() -> Self {
@@ -151,6 +159,8 @@ impl Default for Settings {
         let mut settings = Self {
             enabled: true,
             reverse_wheel: false,
+            chords: true,
+            mode_switch: true,
             bindings,
             defaults_revision: 0,
         };

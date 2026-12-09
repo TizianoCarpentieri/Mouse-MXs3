@@ -212,7 +212,7 @@ pub fn press(value: &str) -> Result<()> {
     Ok(())
 }
 
-fn key_input(code: u16, up: bool) -> INPUT {
+pub(super) fn key_input(code: u16, up: bool) -> INPUT {
     let extended = matches!(code, VK_LWIN | VK_PRIOR..=VK_DOWN | VK_INSERT | VK_DELETE | VK_VOLUME_MUTE..=VK_MEDIA_PLAY_PAUSE);
     INPUT {
         r#type: INPUT_KEYBOARD,

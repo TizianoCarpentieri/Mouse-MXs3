@@ -639,12 +639,36 @@ private struct MotionEditor: View {
                     .disabled(controls.adjusting)
                 Divider()
                 Text("Zoom con la rotella").font(.headline)
-                Text("In Accessibilità → Zoom abilita il gesto di scorrimento con modificatore e scegli Ctrl. Poi tieni Ctrl e gira la rotella verticale.")
+                Text("In Accessibilità → Zoom abilita il gesto di scorrimento con modificatore Ctrl. Tieni premuto il laterale Avanti e gira la rotella principale.")
                     .foregroundColor(.secondary)
                 Button("Apri Zoom di macOS") {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.preference.universalaccess?Seeing_Zoom") {
                         NSWorkspace.shared.open(url)
                     }
+                }
+                Divider()
+                Toggle("Accordi con la rotella principale", isOn: Binding(
+                    get: { controls.settings.mouseChords != false },
+                    set: { controls.settings.mouseChords = $0 }
+                ))
+                Text("Destro e rotella cambiano app. Laterale Indietro e rotella regolano il volume. Con Indietro premuto puoi fare clic sulla rotella per il muto.")
+                    .foregroundColor(.secondary)
+                if controls.settings.enabled && controls.settings.mouseChords != false && !controls.chordMonitorReady && !controls.flow.remote {
+                    Text("Per gli accordi autorizza MX Control in Accessibilità e Monitoraggio input.")
+                        .foregroundColor(.secondary)
+                    HStack {
+                        Button("Apri Accessibilità") { openPrivacy("Privacy_Accessibility") }
+                        Button("Apri Monitoraggio input") { openPrivacy("Privacy_ListenEvent") }
+                        Button("Rileva di nuovo") { controls.refreshInputServices() }
+                    }
+                }
+                Toggle("MagSpeed premuto a lungo per passare a Windows (canale 2)", isOn: Binding(
+                    get: { controls.settings.modeSwitch != false },
+                    set: { controls.settings.modeSwitch = $0 }
+                ))
+                Text(controls.modeStatus).foregroundColor(.secondary)
+                if controls.settings.modeSwitch != false && controls.modeStatus.contains("Monitoraggio input") {
+                    Button("Apri Monitoraggio input") { openPrivacy("Privacy_ListenEvent") }
                 }
             }
             .frame(maxWidth: 650, alignment: .leading)
@@ -655,6 +679,12 @@ private struct MotionEditor: View {
         .task { await controls.readMotion() }
         .onChange(of: controls.pointer) { if let value = $0 { pointer = value } }
         .onChange(of: controls.scroll) { if let value = $0 { scroll = value } }
+    }
+
+    private func openPrivacy(_ pane: String) {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     private func speed(_ title: String, systemImage: String, value: Binding<Double>, applied: Double?, command: String) -> some View {

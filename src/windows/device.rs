@@ -1,6 +1,7 @@
 use std::ffi::CString;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -8,17 +9,19 @@ use hidapi::{HidApi, HidDevice};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MOUSEEVENTF_HWHEEL, MOUSEEVENTF_MOVE};
 
 use super::actions;
+use super::chords::{Chords, BACK, FORWARD};
 use super::profiles::{Action, Control, Settings, Trigger};
 use super::{send_button, send_mouse, Events, UiEvent};
 use crate::flow::Button;
 use crate::mouse::controls::{Capture, InputEvent};
-use crate::mouse::{Host, Mouse, WheelMode};
+use crate::mouse::{Host, Mouse, WheelMode, HOST_SWITCH_HOLD};
 use crate::transport::endpoints;
 
 const RETRY: Duration = Duration::from_secs(3);
 const HEALTH_CHECK: Duration = Duration::from_secs(15);
 const HOLD: Duration = Duration::from_millis(450);
 const DISTANCE: u32 = 180;
+const MAC_CHANNEL: u8 = 1;
 
 pub enum Command {
     Refresh,
@@ -69,6 +72,7 @@ impl Job {
 struct Layout {
     buttons: Vec<(u16, bool)>,
     wheel: bool,
+    chords: bool,
 }
 
 impl Layout {
@@ -81,6 +85,7 @@ struct Connected {
     path: CString,
     mouse: Mouse<HidDevice>,
     capture: Capture,
+    chords: Arc<Chords>,
     layout: Layout,
     presses: Vec<Press>,
     last_wheel: Option<Instant>,
@@ -98,6 +103,7 @@ struct Press {
     y: i32,
     gestures: bool,
     passed: bool,
+    consumed: bool,
     distance: u32,
     moved: bool,
 }
@@ -137,7 +143,7 @@ impl Press {
 }
 
 impl Connected {
-    fn open(endpoint: Option<usize>, slot: Option<u8>) -> Result<Self> {
+    fn open(endpoint: Option<usize>, slot: Option<u8>, chords: Arc<Chords>) -> Result<Self> {
         let api = HidApi::new().context("Inizializzazione HID")?;
         let interfaces = endpoints(&api);
         let (index, mut mouse) = crate::find_mouse(&api, &interfaces, endpoint, slot)?;
@@ -146,6 +152,7 @@ impl Connected {
             path: interfaces[index - 1].path.clone(),
             mouse,
             capture,
+            chords,
             layout: Layout::default(),
             presses: Vec::new(),
             last_wheel: None,
@@ -156,7 +163,10 @@ impl Connected {
     }
 
     fn update(&mut self, settings: &Settings) -> Result<String> {
-        let mut layout = Layout::default();
+        let mut layout = Layout {
+            chords: settings.enabled && settings.chords && self.chords.available(),
+            ..Layout::default()
+        };
         let mut available = Vec::new();
         let mut unsupported = Vec::new();
         for control in Control::ALL {
@@ -191,7 +201,14 @@ impl Connected {
                     unsupported.push(control.label());
                 }
             }
-            if settings.enabled && (used || (cid.is_none() && supported && settings.reverse_wheel))
+            let chord_button = layout.chords && chord_bit(control) != 0;
+            let mode_button = settings.mode_switch && control == Control::Mode;
+            if settings.enabled
+                && supported
+                && (used
+                    || chord_button
+                    || mode_button
+                    || (cid.is_none() && settings.reverse_wheel))
             {
                 if let Some(cid) = cid {
                     layout.buttons.push((cid, gestures));
@@ -206,6 +223,7 @@ impl Connected {
                 .apply(&mut self.mouse, &layout.buttons, layout.wheel)?;
             self.layout = layout;
         }
+        self.chords.activate(self.layout.chords);
         let status = if self.layout.is_empty() {
             "Personalizzazione in pausa"
         } else {
@@ -251,6 +269,7 @@ impl Connected {
     }
 
     fn release_presses(&mut self) {
+        self.chords.activate(false);
         for press in self.presses.drain(..) {
             if let Some(button) = native_button(press.control).filter(|_| press.passed) {
                 let _ = send_button(button, false);
@@ -271,10 +290,13 @@ impl Connected {
         event: InputEvent,
         settings: &Settings,
         jobs: &SyncSender<Job>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let now = Instant::now();
         match event {
             InputEvent::Buttons(ids) => {
+                let held = u8::from(ids.contains(&Control::Back.cid().unwrap())) * BACK
+                    | u8::from(ids.contains(&Control::Forward.cid().unwrap())) * FORWARD;
+                let consumed = self.chords.buttons(held);
                 let mut index = 0;
                 while index < self.presses.len() {
                     let press = &self.presses[index];
@@ -283,6 +305,9 @@ impl Connected {
                         continue;
                     }
                     let press = self.presses.remove(index);
+                    if press.consumed || consumed & chord_bit(press.control) != 0 {
+                        continue;
+                    }
                     if press.passed {
                         if let Some(button) = native_button(press.control) {
                             send_button(button, false)?;
@@ -292,8 +317,15 @@ impl Connected {
                         {
                             let _ = jobs
                                 .try_send(Job::new(binding.actions.clone(), Some(press.window)));
+                        } else if press.control == Control::Mode
+                            && settings.mode_switch
+                            && trigger == Trigger::Hold
+                            && now.duration_since(press.since) >= HOST_SWITCH_HOLD
+                        {
+                            return Ok(true);
                         } else if !trigger.is_direction()
-                            && actions::foreground() as usize == press.window
+                            && (press.control == Control::Mode
+                                || actions::foreground() as usize == press.window)
                         {
                             self.original(press.control)?;
                         }
@@ -321,8 +353,16 @@ impl Connected {
                             .triggers()
                             .iter()
                             .any(|&trigger| trigger.is_direction() && has(trigger));
+                    let consumed = control == Control::Middle && self.chords.consume_back();
+                    let chord_button = self.layout.chords && chord_bit(control) != 0;
                     let mut passed = false;
-                    if !gestures && !has(Trigger::Click) && !has(Trigger::Hold) {
+                    if consumed {
+                        actions::press("Mute")?;
+                    } else if !chord_button
+                        && !gestures
+                        && !has(Trigger::Click)
+                        && !has(Trigger::Hold)
+                    {
                         if let Some(button) = native_button(control) {
                             send_button(button, true)?;
                             passed = true;
@@ -337,6 +377,7 @@ impl Connected {
                         y: 0,
                         gestures,
                         passed,
+                        consumed,
                         distance: (u32::from(self.dpi) * DISTANCE / 1000).max(40),
                         moved: false,
                     });
@@ -388,7 +429,7 @@ impl Connected {
                 }
             }
         }
-        Ok(())
+        Ok(false)
     }
 
     fn original(&mut self, control: Control) -> Result<()> {
@@ -401,6 +442,14 @@ impl Connected {
             self.mouse.toggle_wheel()?;
         }
         Ok(())
+    }
+}
+
+fn chord_bit(control: Control) -> u8 {
+    match control {
+        Control::Back => BACK,
+        Control::Forward => FORWARD,
+        _ => 0,
     }
 }
 
@@ -440,6 +489,7 @@ pub fn run(
     commands: Receiver<Command>,
     events: Events,
     jobs: SyncSender<Job>,
+    chords: Arc<Chords>,
 ) {
     let mut device: Option<Connected> = None;
     let mut recovery: Option<Connected> = None;
@@ -539,17 +589,30 @@ pub fn run(
                 .read(&mut connected.mouse, Duration::from_millis(20));
             let result = result.and_then(|event| {
                 if let Some(event) = event {
-                    if let Err(error) = connected.input(event, &settings, &jobs) {
-                        events.send(UiEvent::Macro(format!("{error:#}")));
+                    match connected.input(event, &settings, &jobs) {
+                        Ok(true) => {
+                            connected.restore()?;
+                            connected.mouse.send_host_change(MAC_CHANNEL)?;
+                            return Ok(true);
+                        }
+                        Ok(false) => {}
+                        Err(error) => events.send(UiEvent::Macro(format!("{error:#}"))),
                     }
                 }
                 if connected.health_checked.elapsed() >= HEALTH_CHECK {
                     connected.mouse.battery()?;
                     connected.health_checked = Instant::now();
                 }
-                Ok(())
+                Ok(false)
             });
-            if let Err(error) = result {
+            if matches!(result, Ok(true)) {
+                events.send(UiEvent::Offline(format!(
+                    "Passaggio al canale Easy-Switch {MAC_CHANNEL} richiesto."
+                )));
+                device = None;
+                opening = true;
+                retry_at = Instant::now() + RETRY;
+            } else if let Err(error) = result {
                 events.send(UiEvent::Offline(format!("Mouse scollegato · {error:#}")));
                 let mut lost = device.take().unwrap();
                 lost.release_presses();
@@ -561,26 +624,27 @@ pub fn run(
             }
         }
         if device.is_none() && opening && Instant::now() >= retry_at {
-            let result = Connected::open(endpoint, slot).and_then(|mut connected| {
-                if let Some(old) = recovery.as_mut() {
-                    anyhow::ensure!(
-                        old.path == connected.path
-                            && old.mouse.session.device == connected.mouse.session.device,
-                        "Ricollega il mouse precedente per ripristinarne i controlli."
-                    );
-                    old.capture.restore(&mut connected.mouse)?;
-                    recovery = None;
-                }
-                let capabilities = match connected.update(&settings) {
-                    Ok(status) => status,
-                    Err(error) => {
-                        recovery = Some(connected);
-                        return Err(error);
+            let result =
+                Connected::open(endpoint, slot, chords.clone()).and_then(|mut connected| {
+                    if let Some(old) = recovery.as_mut() {
+                        anyhow::ensure!(
+                            old.path == connected.path
+                                && old.mouse.session.device == connected.mouse.session.device,
+                            "Ricollega il mouse precedente per ripristinarne i controlli."
+                        );
+                        old.capture.restore(&mut connected.mouse)?;
+                        recovery = None;
                     }
-                };
-                events.send(UiEvent::Snapshot(connected.snapshot(capabilities)));
-                Ok(connected)
-            });
+                    let capabilities = match connected.update(&settings) {
+                        Ok(status) => status,
+                        Err(error) => {
+                            recovery = Some(connected);
+                            return Err(error);
+                        }
+                    };
+                    events.send(UiEvent::Snapshot(connected.snapshot(capabilities)));
+                    Ok(connected)
+                });
             match result {
                 Ok(connected) => device = Some(connected),
                 Err(error) => events.send(UiEvent::Offline(format!("{error:#}"))),
@@ -635,6 +699,7 @@ mod tests {
             y: 0,
             gestures: true,
             passed: false,
+            consumed: false,
             distance: DISTANCE,
             moved: false,
         };
@@ -649,7 +714,7 @@ mod tests {
     #[test]
     #[ignore = "richiede un MX Master 3S collegato senza un'altra istanza di MX Control"]
     fn temporarily_diverts_and_restores_the_connected_mouse() -> Result<()> {
-        let mut device = Connected::open(None, None)?;
+        let mut device = Connected::open(None, None, Arc::default())?;
         let mut settings = Settings::default();
         settings.reverse_wheel = true;
         for control in [

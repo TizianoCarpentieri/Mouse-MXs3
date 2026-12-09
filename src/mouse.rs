@@ -20,6 +20,9 @@ const SMART_SHIFT: u16 = 0x2110;
 const SMART_SHIFT_ENHANCED: u16 = 0x2111;
 const ADJUSTABLE_DPI: u16 = 0x2201;
 const GESTURE_BUTTON: u16 = 0x00c3;
+#[cfg(target_os = "macos")]
+const MODE_BUTTON: u16 = 0x00c4;
+pub const HOST_SWITCH_HOLD: Duration = Duration::from_millis(550);
 const GESTURE_FLAGS: u8 = 0x11;
 
 pub struct Host {
@@ -190,7 +193,6 @@ impl<T: Transport> Mouse<T> {
         Ok(wheel_label(data[0], data[1]))
     }
 
-    #[cfg(windows)]
     pub fn toggle_wheel(&mut self) -> Result<()> {
         let (feature, get) = self.wheel_feature()?;
         let reply = self.session.call(feature, get, &[])?;
@@ -284,10 +286,77 @@ impl<T: Transport> Mouse<T> {
         if host.active {
             return Ok(false);
         }
-        let feature = self.session.feature(CHANGE_HOST)?;
-        // The source host can lose its HID connection before an acknowledgement.
-        self.session.send(feature, 1, &[slot - 1])?;
+        self.send_host_change(slot)?;
         Ok(true)
+    }
+
+    pub fn send_host_change(&mut self, slot: u8) -> Result<()> {
+        ensure!(
+            (1..=3).contains(&slot),
+            "Canale Easy-Switch fuori intervallo"
+        );
+        let feature = self.session.feature(CHANGE_HOST)?;
+        // The connection can close as soon as the mouse receives the request.
+        self.session.send(feature, 1, &[slot - 1])
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn watch_mode_shift(&mut self, slot: u8, stopped: impl Fn() -> bool) -> Result<bool> {
+        let feature = self.session.feature(REPROG_CONTROLS)?;
+        ensure!(
+            self.button_capabilities(feature)?
+                .iter()
+                .any(|&(cid, flags)| cid == MODE_BUTTON && flags & 0x20 != 0),
+            "Il tasto MagSpeed non espone la diversione HID++"
+        );
+        self.session.feature(CHANGE_HOST)?;
+        let original = self.reporting(feature, MODE_BUTTON)? & 1;
+        let result = self
+            .set_reporting(feature, MODE_BUTTON, 1, 1)
+            .and_then(|()| self.wait_mode_shift(feature, stopped));
+        self.session.subscribe(&[]);
+        self.set_reporting(feature, MODE_BUTTON, 1, original)
+            .context("Ripristino del tasto MagSpeed")?;
+        if result? {
+            self.send_host_change(slot)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn wait_mode_shift(&mut self, feature: u8, stopped: impl Fn() -> bool) -> Result<bool> {
+        self.session.subscribe(&[feature]);
+        let mut pressed = None;
+        let mut last_check = Instant::now();
+        println!("MagSpeed · clic breve per la rotella, pressione lunga per cambiare canale.");
+        while !stopped() {
+            if let Some(report) = self.session.next_event(Duration::from_millis(100))? {
+                if report.address >> 4 == 0 {
+                    let down = report.payload(8)?[..8]
+                        .chunks_exact(2)
+                        .any(|data| be16(data) == MODE_BUTTON);
+                    match (down, pressed) {
+                        (true, None) => pressed = Some(Instant::now()),
+                        (false, Some(start)) => {
+                            pressed = None;
+                            if start.elapsed() >= HOST_SWITCH_HOLD {
+                                return Ok(!stopped());
+                            }
+                            if !stopped() {
+                                self.toggle_wheel()?;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if last_check.elapsed() >= Duration::from_secs(12) {
+                self.battery()?;
+                last_check = Instant::now();
+            }
+        }
+        Ok(false)
     }
 
     pub fn watch_gesture(
@@ -496,6 +565,45 @@ fn gesture_event(report: &Report, held: &mut bool) -> Result<Option<Gesture>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_change_sends_the_zero_based_slot_without_reading_host_state() {
+        use std::cell::{Cell, RefCell};
+
+        #[derive(Default)]
+        struct HostWire {
+            written: RefCell<Vec<Vec<u8>>>,
+            replied: Cell<bool>,
+        }
+        impl Transport for &HostWire {
+            fn write(&self, report: &[u8]) -> Result<()> {
+                self.written.borrow_mut().push(report.to_vec());
+                Ok(())
+            }
+
+            fn read(&self, buffer: &mut [u8], _: Duration) -> Result<usize> {
+                if self.replied.replace(true) {
+                    return Ok(0);
+                }
+                let response = [0x10, 0xff, 0, 0x0a, 0x42, 0, 0];
+                buffer[..response.len()].copy_from_slice(&response);
+                Ok(response.len())
+            }
+        }
+
+        let wire = HostWire::default();
+        let mut mouse = Mouse {
+            session: Session::new(&wire, Link::Bluetooth),
+        };
+        mouse.send_host_change(2).unwrap();
+        mouse.send_host_change(1).unwrap();
+        assert!(mouse.send_host_change(0).is_err());
+        let requests = wire.written.borrow();
+        assert_eq!(requests.len(), 3);
+        assert_eq!(&requests[0][..6], &[0x11, 0xff, 0, 0x0a, 0x18, 0x14]);
+        assert_eq!(&requests[1][..5], &[0x11, 0xff, 0x42, 0x1b, 1]);
+        assert_eq!(&requests[2][..5], &[0x11, 0xff, 0x42, 0x1c, 0]);
+    }
 
     #[test]
     fn expands_the_mouse_dpi_step_marker() {

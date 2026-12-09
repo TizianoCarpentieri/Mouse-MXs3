@@ -1,4 +1,5 @@
 mod actions;
+mod chords;
 mod device;
 mod profiles;
 mod ui;
@@ -162,7 +163,16 @@ fn send_button(button: Button, down: bool) -> Result<()> {
 }
 
 fn send_mouse(flags: u32, dx: i32, dy: i32, data: u32) -> Result<()> {
-    let input = INPUT {
+    let input = mouse_input(flags, dx, dy, data);
+    ensure!(
+        unsafe { SendInput(1, &input, size_of::<INPUT>() as i32) } == 1,
+        "Windows ha rifiutato l'input. Torna a una finestra della sessione utente."
+    );
+    Ok(())
+}
+
+fn mouse_input(flags: u32, dx: i32, dy: i32, data: u32) -> INPUT {
+    INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
             mi: MOUSEINPUT {
@@ -174,12 +184,7 @@ fn send_mouse(flags: u32, dx: i32, dy: i32, data: u32) -> Result<()> {
                 dwExtraInfo: 0,
             },
         },
-    };
-    ensure!(
-        unsafe { SendInput(1, &input, size_of::<INPUT>() as i32) } == 1,
-        "Windows ha rifiutato l'input. Torna a una finestra della sessione utente."
-    );
-    Ok(())
+    }
 }
 
 fn set_dpi_awareness() {

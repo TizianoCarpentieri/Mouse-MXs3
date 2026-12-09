@@ -23,6 +23,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use super::actions::{self, ACTION_KINDS};
+use super::chords::{Chords, Service};
 use super::device::{self, Command, Job, Snapshot};
 use super::profiles::{profile_name, settings_path, Action, Binding, Control, Settings, Trigger};
 use super::{set_dpi_awareness, wide};
@@ -52,6 +53,8 @@ const RATCHET: usize = 32;
 const FREE: usize = 33;
 const SMART: usize = 34;
 const SWITCH: usize = 35;
+const CHORDS: usize = 36;
+const MODE_SWITCH: usize = 37;
 const CONNECT: usize = 40;
 const DISCONNECT: usize = 41;
 
@@ -122,6 +125,8 @@ struct Hardware {
     threshold: HWND,
     hosts: HWND,
     switch: HWND,
+    chords: HWND,
+    mode_switch: HWND,
     entries: Vec<Host>,
 }
 
@@ -229,8 +234,26 @@ fn run(endpoint: Option<usize>, slot: Option<u8>) -> Result<()> {
     let events = ui.events.clone();
     let current = ui.settings.clone();
     let job_sender = ui.jobs.clone();
-    let mouse =
-        thread::spawn(move || device::run(endpoint, slot, current, commands, events, job_sender));
+    let chord_state = Arc::new(Chords::default());
+    let service = match Service::start(chord_state.clone(), events.clone()) {
+        Ok(service) => Some(service),
+        Err(error) => {
+            events.send(UiEvent::Macro(format!("{error:#}")));
+            unsafe { EnableWindow(ui.hardware.chords, 0) };
+            None
+        }
+    };
+    let mouse = thread::spawn(move || {
+        device::run(
+            endpoint,
+            slot,
+            current,
+            commands,
+            events,
+            job_sender,
+            chord_state,
+        )
+    });
     let events = ui.events.clone();
     let stop = Arc::new(AtomicBool::new(false));
     let cancel = stop.clone();
@@ -271,6 +294,7 @@ fn run(endpoint: Option<usize>, slot: Option<u8>) -> Result<()> {
     }
     drop(ui);
     let _ = mouse.join();
+    drop(service);
     let _ = executor.join();
     ensure!(result != -1, "Coda messaggi Windows non disponibile");
     Ok(())
@@ -298,6 +322,8 @@ impl Ui {
         self.page(EDITOR);
         check(self.editor.enabled, self.settings.enabled);
         check(self.editor.reverse, self.settings.reverse_wheel);
+        check(self.hardware.chords, self.settings.chords);
+        check(self.hardware.mode_switch, self.settings.mode_switch);
         self.editor.profiles(&self.settings, "");
         self.editor.select_control();
         self.editor.load(&self.settings, None);
@@ -325,13 +351,17 @@ impl Ui {
     fn command(&mut self, id: usize, note: u32) -> Result<()> {
         match (id, note) {
             (EDITOR..=FLOW, BN_CLICKED) => self.page(id),
-            (ENABLED | REVERSE, BN_CLICKED) => {
+            (ENABLED | REVERSE | CHORDS | MODE_SWITCH, BN_CLICKED) => {
                 let mut next = self.settings.clone();
                 next.enabled = checked(self.editor.enabled);
                 next.reverse_wheel = checked(self.editor.reverse);
+                next.chords = checked(self.hardware.chords);
+                next.mode_switch = checked(self.hardware.mode_switch);
                 if let Err(error) = self.save(next) {
                     check(self.editor.enabled, self.settings.enabled);
                     check(self.editor.reverse, self.settings.reverse_wheel);
+                    check(self.hardware.chords, self.settings.chords);
+                    check(self.hardware.mode_switch, self.settings.mode_switch);
                     return Err(error);
                 }
             }
@@ -644,6 +674,16 @@ impl Hardware {
         f.text("Canali Easy-Switch", [20, 392, 285, 19]);
         let hosts = f.combo(0, false, [20, 416, 394, 160]);
         let switch = f.button("Cambia canale", SWITCH, [425, 414, 170, 29]);
+        let chords = f.checkbox(
+            "Accordi con la rotella principale",
+            CHORDS,
+            [20, 467, 325, 24],
+        );
+        let mode_switch = f.checkbox(
+            "MagSpeed premuto a lungo per passare al Mac (canale 1)",
+            MODE_SWITCH,
+            [20, 499, 575, 24],
+        );
         unsafe { EnableWindow(switch, 0) };
         Self {
             status,
@@ -651,6 +691,8 @@ impl Hardware {
             threshold,
             hosts,
             switch,
+            chords,
+            mode_switch,
             entries: Vec::new(),
         }
     }
@@ -875,6 +917,8 @@ unsafe extern "system" fn window_proc(
             EDITOR..=FLOW
             | ENABLED
             | REVERSE
+            | CHORDS
+            | MODE_SWITCH
             | ADD..=TEST
             | REFRESH..=SWITCH
             | CONNECT
@@ -886,7 +930,7 @@ unsafe extern "system" fn window_proc(
         if let Some(ui) = state.as_mut() {
             if command {
                 if let Err(error) = ui.command(id, notify) {
-                    let target = if (REFRESH..=SWITCH).contains(&id) {
+                    let target = if (REFRESH..=MODE_SWITCH).contains(&id) {
                         ui.hardware.status
                     } else {
                         ui.editor.status

@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use std::collections::VecDeque;
 use std::fmt;
 use std::time::{Duration, Instant};
@@ -84,9 +84,9 @@ pub struct Session<T> {
     pub version: (u8, u8),
     software_id: u8,
     features: HashMap<u16, Option<u8>>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     notifications: VecDeque<Report>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     subscribed: Vec<u8>,
 }
 
@@ -99,9 +99,9 @@ impl<T: Transport> Session<T> {
             version: (0, 0),
             software_id: 0x09,
             features: HashMap::new(),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             notifications: VecDeque::new(),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             subscribed: Vec::new(),
         }
     }
@@ -165,14 +165,14 @@ impl<T: Transport> Session<T> {
         Ok(None)
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn subscribe(&mut self, features: &[u8]) {
         self.notifications.clear();
         self.subscribed.clear();
         self.subscribed.extend_from_slice(features);
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn next_event(&mut self, timeout: Duration) -> Result<Option<Report>> {
         if let Some(report) = self.notifications.pop_front() {
             return Ok(Some(report));
@@ -186,7 +186,7 @@ impl<T: Transport> Session<T> {
         Ok(None)
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     fn is_event(&self, report: &Report) -> bool {
         report.address & 0x0f == 0 && self.subscribed.contains(&report.feature)
     }
@@ -237,7 +237,7 @@ impl<T: Transport> Session<T> {
             {
                 return Ok(reply);
             }
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             if self.is_event(&reply) && self.notifications.len() < 512 {
                 self.notifications.push_back(reply);
             }
@@ -330,7 +330,7 @@ mod tests {
         ));
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn preserves_subscribed_notifications_while_reading_hardware_settings() {
         let transport = ScriptedHid::default();

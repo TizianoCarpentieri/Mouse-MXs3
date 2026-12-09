@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import IOKit.hid
 
 enum Modifier: String, Codable, CaseIterable, Identifiable {
@@ -260,6 +261,8 @@ struct UserSettings: Codable {
     var enabled = true
     var bindings = MouseBinding.presets
     var presetRevision: Int? = 3
+    var mouseChords: Bool? = true
+    var modeSwitch: Bool? = true
 
     mutating func addPresets() {
         for preset in MouseBinding.presets { addPreset(preset) }
@@ -331,6 +334,10 @@ final class MouseControls: ObservableObject {
     @Published var settings: UserSettings {
         didSet {
             if settings.enabled != oldValue.enabled { resetInput() }
+            if settings.enabled != oldValue.enabled ||
+                settings.modeSwitch != oldValue.modeSwitch || settings.mouseChords != oldValue.mouseChords {
+                updateInputServices(remote: flow.remote)
+            }
             save()
         }
     }
@@ -351,6 +358,9 @@ final class MouseControls: ObservableObject {
         }
     }
     @Published var connected = false
+    @Published private(set) var chordMonitorReady = false
+    @Published private(set) var modeStatus = "Ricerca HID++ del mouse…"
+    private var modeDeviceConnected = false
     @Published var listening = false
     @Published var lastButton: String?
     @Published var lastWheel: Activation?
@@ -378,6 +388,10 @@ final class MouseControls: ObservableObject {
     private var middleUsedByWheel = false
     private var wheelTurn = HorizontalWheelTurn()
     private let spaces = SpaceNavigator()
+    private let chordMonitor = MacChords()
+    private let modeWatcher = ModeWatcher()
+    private var flowSubscription: AnyCancellable?
+    private var inputServicesStarted = false
 
     init(defaults: UserDefaults = .standard, monitor: Bool = true) {
         self.defaults = defaults
@@ -393,6 +407,21 @@ final class MouseControls: ObservableObject {
         IOHIDManagerSetDeviceMatching(manager, ["VendorID": 0x046d, "ProductID": 0xb034] as CFDictionary)
         refreshConnection()
         guard monitor else { return }
+        inputServicesStarted = true
+        chordMonitor.enabled = { [weak self] in
+            guard let self else { return false }
+            return self.settings.enabled && self.settings.mouseChords != false &&
+                (self.connected || self.modeDeviceConnected) && !self.flow.remote && self.learning == nil
+        }
+        modeWatcher.status = { [weak self] status, connected in
+            self?.modeStatus = status
+            self?.modeDeviceConnected = connected
+        }
+        flowSubscription = flow.$remote.dropFirst().sink { [weak self] remote in
+            self?.resetInput()
+            self?.updateInputServices(remote: remote)
+        }
+        updateInputServices(remote: flow.remote)
         trackApps()
         let mask: NSEvent.EventTypeMask = [.otherMouseDown, .otherMouseDragged, .otherMouseUp, .scrollWheel]
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
@@ -407,6 +436,10 @@ final class MouseControls: ObservableObject {
     }
 
     func stop() {
+        inputServicesStarted = false
+        flowSubscription = nil
+        chordMonitor.stop()
+        modeWatcher.setEnabled(false)
         flow.stop()
         if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
         if let localMonitor { NSEvent.removeMonitor(localMonitor) }
@@ -417,8 +450,25 @@ final class MouseControls: ObservableObject {
         listening = false
     }
 
+    func refreshInputServices() {
+        refreshConnection()
+        updateInputServices(remote: flow.remote)
+    }
+
+    private func updateInputServices(remote: Bool) {
+        guard inputServicesStarted else { return }
+        let chordsActive = settings.enabled && settings.mouseChords != false && !remote
+        if chordsActive {
+            chordMonitorReady = chordMonitor.start()
+        } else {
+            chordMonitor.stop()
+            chordMonitorReady = false
+        }
+        modeWatcher.setEnabled(settings.enabled && settings.modeSwitch != false && !remote)
+    }
+
     func refreshConnection() {
-        let detected = IOHIDManagerCopyDevices(manager).map { CFSetGetCount($0) > 0 } ?? false
+        let detected = modeDeviceConnected || (IOHIDManagerCopyDevices(manager).map { CFSetGetCount($0) > 0 } ?? false)
         if connected != detected { connected = detected }
     }
 
@@ -535,6 +585,7 @@ final class MouseControls: ObservableObject {
     }
 
     private func resetInput() {
+        chordMonitor.cancel()
         presses.removeAll()
         middleHeld = false
         middleUsedByWheel = false

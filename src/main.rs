@@ -82,6 +82,12 @@ enum Command {
         secondi: u8,
     },
     #[cfg(target_os = "macos")]
+    #[command(hide = true)]
+    ModeListen {
+        #[arg(value_parser = clap::value_parser!(u8).range(1..=3))]
+        slot: u8,
+    },
+    #[cfg(target_os = "macos")]
     /// Legge o imposta la velocità del puntatore in macOS (0–3).
     Cursore { valore: Option<f64> },
     #[cfg(target_os = "macos")]
@@ -147,6 +153,7 @@ fn execute(cli: &Cli, command: &Command) -> Result<()> {
     }
     #[cfg(target_os = "macos")]
     match command {
+        Command::ModeListen { slot } => return listen_for_host_switch(cli, *slot),
         Command::Cursore { valore } | Command::Scroll { valore } => {
             if cli.endpoint.is_some() || cli.bolt_device.is_some() {
                 bail!("`cursore` e `scroll` operano sul solo MX Master 3S Bluetooth e non usano selettori HID++");
@@ -257,7 +264,53 @@ fn execute(cli: &Cli, command: &Command) -> Result<()> {
         }
         Command::List | Command::Flow { .. } => unreachable!(),
         #[cfg(target_os = "macos")]
-        Command::Cursore { .. } | Command::Scroll { .. } => unreachable!(),
+        Command::ModeListen { .. } | Command::Cursore { .. } | Command::Scroll { .. } => {
+            unreachable!()
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn listen_for_host_switch(cli: &Cli, slot: u8) -> Result<()> {
+    use std::io::Read;
+    use std::sync::Arc;
+    use std::thread;
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let input_stop = stop.clone();
+    thread::spawn(move || {
+        let _ = io::stdin().read(&mut [0]);
+        input_stop.store(true, Ordering::Relaxed);
+    });
+    let stopped = || stop.load(Ordering::Relaxed);
+    let mut last_error = String::new();
+    while !stopped() {
+        let result = (|| {
+            let api = HidApi::new().context("Inizializzazione HID")?;
+            let mut mouse = open_mouse(cli, &api, &endpoints(&api))?;
+            mouse.watch_mode_shift(slot, stopped)
+        })();
+        match result {
+            Ok(true) => {
+                println!("Richiesto il passaggio al canale Easy-Switch {slot}.");
+                last_error.clear();
+            }
+            Ok(false) => break,
+            Err(error) => {
+                let message = format!("{error:#}");
+                if message != last_error && !stopped() {
+                    println!("MagSpeed in attesa · {message}");
+                    last_error = message;
+                }
+            }
+        }
+        for _ in 0..20 {
+            if stopped() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
     }
     Ok(())
 }

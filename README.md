@@ -15,9 +15,23 @@ Flow inoltra movimento, clic e rotelle con una sessione cifrata Noise. L’abbin
 
 Flow usa i bordi dei monitor principali e condivide il mouse. Tastiera, appunti e cambio radio automatico sono fuori da questo percorso. La connessione usa un indirizzo IPv4 locale del Mac. Se il PC non raggiunge quell’indirizzo, verifica la rete e scegli nel menu **Indirizzo del Mac** l’interfaccia raggiungibile dal PC.
 
+## Accordi con la rotella principale
+
+| Tasto tenuto premuto | Azione |
+| --- | --- |
+| Destro | Gira la rotella per scorrere le finestre con Alt+Tab su Windows o le app con ⌘ Tab su Mac. Rilascia il destro per confermare. |
+| Laterale Indietro | Gira la rotella per alzare o abbassare il volume. Premi la rotella per attivare o disattivare il muto. |
+| Laterale Avanti | Gira la rotella per inviare Ctrl + scorrimento. Su Mac abilita il gesto con Ctrl in **Accessibilità → Zoom**. [Zoom di macOS](https://support.apple.com/guide/mac-help/mchl779716b8/mac) |
+
+I clic brevi conservano la propria azione quando non formano un accordo. Puoi attivare o disattivare gli accordi e il cambio canale in **Mouse e rotelle** su Windows e in **Puntatore e scroll** su Mac. Su Mac autorizza **MX Control** in **Privacy e sicurezza → Accessibilità** e **Monitoraggio input**, poi riapri il bundle. I monitor del tasto destro e della rotella ascoltano gli eventi della sessione quando l’MX Master 3S è collegato. Se usi contemporaneamente un altro mouse, anche i suoi eventi possono partecipare a un accordo.
+
+### Cambio computer con MagSpeed
+
+Abbina il **Mac al canale 1** e **Windows al canale 2**. Tieni premuto per almeno **0,55 s** il tasto sopra la rotella, poi rilascia. L’app Windows invia al mouse il cambio verso il canale 1, l’app Mac verso il canale 2. Il clic breve conserva il cambio modalità della rotella. Questa funzione usa direttamente **Easy-Switch** del mouse. Flow rimane disponibile per il passaggio al bordo via rete locale.
+
 ## App Mac
 
-Apri **MX Control.app** con un doppio clic nel Finder. Il pacchetto [macOS Intel](dist/MX-Control-macOS-Intel.zip) contiene il bundle locale per Monterey o successivo. In **Tasti e macro** scegli a sinistra il tasto da modificare. A destra seleziona **Clic breve**, **Pressione lunga**, oppure una delle quattro direzioni. Quindi apri il menu dell’azione già presente o premi **Aggiungi azione**. **Prova** esegue le azioni della scheda selezionata e ogni modifica si salva da sola.
+Estrai il pacchetto [macOS Intel](dist/MX-Control-macOS-Intel.zip) o [macOS Apple Silicon](dist/MX-Control-macOS-AppleSilicon.zip) e fai doppio clic su **MX Control.app** nel Finder. Il bundle si avvia direttamente come app, anche quando deve leggere il mouse via HID++. Richiede Monterey o successivo. In **Tasti e macro** scegli a sinistra il tasto da modificare. A destra seleziona **Clic breve**, **Pressione lunga**, oppure una delle quattro direzioni. Quindi apri il menu dell’azione già presente o premi **Aggiungi azione**. **Prova** esegue le azioni della scheda selezionata e ogni modifica si salva da sola.
 
 Per esempio, seleziona **Laterale Avanti → Pressione lunga**, poi cambia **Finestre dell’app (Exposé)** in **Launchpad**. Il clic breve di questo tasto continuerà ad aprire Download. Le pressioni lunghe durano almeno 0,45 secondi e le macro partono al rilascio. Per i gesti, tieni il tasto premuto, muovi il mouse e rilascia.
 
