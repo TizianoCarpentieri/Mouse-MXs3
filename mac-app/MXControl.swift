@@ -248,6 +248,9 @@ private struct ControlWindow: View {
     }
 
     private func summary(_ binding: MouseBinding) -> String {
+        if binding.fallbackToGlobal == true && binding.physical == .middle {
+            return "Premi la rotella centrale e sposta il mouse ← o →"
+        }
         if binding.physical == .thumbWheel {
             if binding.wheelWithoutClick != true { return "Tieni premuta la rotella centrale" }
             if binding.modifier != .none { return "\(binding.modifier.title) + rotellina" }
@@ -281,7 +284,7 @@ private struct ControlWindow: View {
                 mapRow("Rotella verticale MagSpeed", detail: "Scorrimento verticale. Con Ctrl può azionare lo zoom di macOS.", editable: false)
                 mapRow("Easy-Switch sul fondo", detail: "Passa tra i computer già abbinati", editable: false)
                 mapRow("Interruttore sul fondo", detail: "Accende e spegne il mouse", editable: false)
-                Text("Tieni premuta la rotella centrale e sposta il mouse ← o →. Se la Scrivania adiacente non si attiva, MX Control apre Mission Control per sceglierla.")
+                Text("Nel browser gira la rotellina laterale per cambiare scheda. Con la rotella centrale premuta, gira la rotellina o sposta il mouse ← o → per passare al monitor accanto.")
                     .foregroundColor(.secondary)
                     .padding(.top, 5)
             }

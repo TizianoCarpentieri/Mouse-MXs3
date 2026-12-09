@@ -29,7 +29,7 @@ enum Modifier: String, Codable, CaseIterable, Identifiable {
 
 enum ActionKind: String, Codable, CaseIterable, Identifiable {
     case missionControl, appExpose, showDesktop, launchpad, previousApp
-    case spaceLeft, spaceRight
+    case spaceLeft, spaceRight, displayLeft, displayRight
     case finder, screenshot, previousTab, nextTab
     case downloads, desktop, application, folder, website, shortcut, wait
 
@@ -43,6 +43,8 @@ enum ActionKind: String, Codable, CaseIterable, Identifiable {
         case .previousApp: return "App precedente"
         case .spaceLeft: return "Spazio a sinistra"
         case .spaceRight: return "Spazio a destra"
+        case .displayLeft: return "Puntatore sul monitor a sinistra"
+        case .displayRight: return "Puntatore sul monitor a destra"
         case .finder: return "Apri Finder"
         case .screenshot: return "Apri Istantanea schermo"
         case .previousTab: return "Scheda precedente"
@@ -153,6 +155,7 @@ struct MouseBinding: Codable, Identifiable {
     var wheelWithoutClick: Bool?
     var reverseWheel: Bool?
     var wheelAtWindowTop: Bool?
+    var fallbackToGlobal: Bool?
 
     func actions(for activation: Activation) -> [MacroStep] {
         activation == .tap ? steps : extraSteps?[activation.rawValue] ?? []
@@ -185,13 +188,20 @@ struct MouseBinding: Codable, Identifiable {
     }
 
     static var presets: [MouseBinding] {
-        let gestures: [String: [MacroStep]] = [
+        let thumbGestures: [String: [MacroStep]] = [
             Activation.hold.rawValue: [MacroStep(kind: .showDesktop)],
             Activation.up.rawValue: [MacroStep(kind: .missionControl)],
             Activation.down.rawValue: [MacroStep(kind: .appExpose)],
             Activation.left.rawValue: [MacroStep(kind: .spaceLeft)],
             Activation.right.rawValue: [MacroStep(kind: .spaceRight)]
         ]
+        let displayGestures: [String: [MacroStep]] = [
+            Activation.left.rawValue: [MacroStep(kind: .displayLeft)],
+            Activation.right.rawValue: [MacroStep(kind: .displayRight)]
+        ]
+        var middleGestures = displayGestures
+        middleGestures[Activation.up.rawValue] = [MacroStep(kind: .missionControl)]
+        middleGestures[Activation.down.rawValue] = [MacroStep(kind: .appExpose)]
         let mouse = [
             MouseBinding(name: PhysicalControl.back.title, button: 3, modifier: .none,
                          steps: [], extraSteps: [Activation.hold.rawValue: [MacroStep(kind: .finder)]],
@@ -200,24 +210,32 @@ struct MouseBinding: Codable, Identifiable {
                          steps: [], extraSteps: [Activation.hold.rawValue: [MacroStep(kind: .screenshot)]],
                          physical: .forward),
             MouseBinding(name: PhysicalControl.middle.title, button: 2, modifier: .none, steps: [],
-                         extraSteps: gestures, physical: .middle),
+                         extraSteps: middleGestures, physical: .middle),
             MouseBinding(name: PhysicalControl.thumb.title, button: nil, modifier: .none,
-                         steps: [MacroStep(kind: .missionControl)], extraSteps: gestures, physical: .thumb),
+                         steps: [MacroStep(kind: .missionControl)], extraSteps: thumbGestures, physical: .thumb),
             MouseBinding(name: PhysicalControl.thumbWheel.title, button: nil, modifier: .none, steps: [],
-                         extraSteps: [
-                            Activation.left.rawValue: [MacroStep(kind: .spaceLeft)],
-                            Activation.right.rawValue: [MacroStep(kind: .spaceRight)]
-                         ], physical: .thumbWheel),
+                         extraSteps: displayGestures, physical: .thumbWheel, reverseWheel: true),
             MouseBinding(name: PhysicalControl.mode.title, button: nil, modifier: .none, steps: [], physical: .mode)
         ]
-        let browsers = TabBrowser.allCases.map { browser in
-            MouseBinding(name: PhysicalControl.thumbWheel.title, button: nil, modifier: .option,
-                         appID: browser.rawValue, appName: browser.title, steps: [], extraSteps: [
-                            Activation.left.rawValue: [MacroStep(kind: .previousTab)],
-                            Activation.right.rawValue: [MacroStep(kind: .nextTab)]
-                         ], physical: .thumbWheel, wheelWithoutClick: true, reverseWheel: true)
+        return mouse + TabBrowser.allCases.map(browserWheel)
+    }
+
+    static func browserWheel(_ browser: TabBrowser) -> MouseBinding {
+        MouseBinding(name: PhysicalControl.thumbWheel.title, button: nil, modifier: .none,
+                     appID: browser.rawValue, appName: browser.title, steps: [], extraSteps: [
+                        Activation.left.rawValue: [MacroStep(kind: .previousTab)],
+                        Activation.right.rawValue: [MacroStep(kind: .nextTab)]
+                     ], physical: .thumbWheel, wheelWithoutClick: true, reverseWheel: true)
+    }
+
+    var isBrowserTabPreset: Bool {
+        guard steps.isEmpty, extraSteps?.count == 2, actions(for: .left).map(\.kind) == [.previousTab],
+              actions(for: .right).map(\.kind) == [.nextTab] else { return false }
+        if physical == .middle {
+            return name == "Cambia scheda" && button == 2 && modifier == .none && fallbackToGlobal == true
         }
-        return mouse + browsers
+        return physical == .thumbWheel && name == PhysicalControl.thumbWheel.title && button == nil &&
+            wheelWithoutClick == true && (modifier == .none || modifier == .option)
     }
 }
 
@@ -225,6 +243,7 @@ struct ButtonPress {
     let bindingID: UUID
     let timestamp: TimeInterval
     let origin: CGPoint
+    var fallbackBindingID: UUID?
     var moved = false
 
     mutating func observe(_ position: CGPoint) {
@@ -356,7 +375,7 @@ struct WheelWindowHeader {
 }
 
 struct UserSettings: Codable {
-    static let currentPresetRevision = 6
+    static let currentPresetRevision = 9
 
     var enabled = true
     var bindings = MouseBinding.presets
@@ -383,6 +402,7 @@ struct UserSettings: Codable {
                     }
                 }
             }
+            for preset in MouseBinding.presets where preset.appID == nil { addPreset(preset) }
         }
         if revision < 4 {
             for (physical, short, long, updated) in [
@@ -401,30 +421,46 @@ struct UserSettings: Codable {
                 }
             }
         }
-        if revision < 4 {
-            for preset in MouseBinding.presets {
-                if preset.appID == nil && revision >= 3 { continue }
-                if preset.appID != nil && bindings.contains(where: {
-                    $0.physical == .thumbWheel && ($0.appID == preset.appID ||
-                        ($0.appID == nil && $0.wheelWithoutClick == true && $0.modifier == preset.modifier))
-                }) { continue }
-                addPreset(preset)
+        if revision < 8 {
+            for browser in TabBrowser.allCases {
+                let preset = MouseBinding.browserWheel(browser)
+                guard !bindings.contains(where: {
+                    $0.appID == browser.rawValue && $0.physical == .thumbWheel && !$0.isBrowserTabPreset
+                }) else { continue }
+                if let index = bindings.firstIndex(where: { $0.appID == browser.rawValue && $0.isBrowserTabPreset }) {
+                    var replacement = preset
+                    replacement.id = bindings[index].id
+                    if let reverse = bindings[index].reverseWheel { replacement.reverseWheel = reverse }
+                    bindings[index] = replacement
+                } else if revision < 4 {
+                    addPreset(preset)
+                }
             }
-        }
-        if revision < 6 {
-            let optionScopes = Set(bindings.filter {
-                $0.physical == .thumbWheel && $0.wheelWithoutClick == true && $0.modifier == .option
-            }.map(\.appID))
             for index in bindings.indices {
                 let wheel = bindings[index]
-                if !optionScopes.contains(nil) && !optionScopes.contains(wheel.appID) &&
-                    wheel.physical == .thumbWheel && wheel.wheelAtWindowTop != false &&
-                    wheel.wheelWithoutClick == true &&
-                    wheel.modifier == .none && wheel.appID.flatMap(TabBrowser.init(rawValue:)) != nil &&
-                    wheel.actions(for: .left).map(\.kind) == [.previousTab] && wheel.actions(for: .right).map(\.kind) == [.nextTab] {
-                    bindings[index].modifier = .option
-                    bindings[index].wheelAtWindowTop = false
-                    if wheel.reverseWheel == nil { bindings[index].reverseWheel = true }
+                if wheel.physical == .thumbWheel && wheel.appID == nil && wheel.wheelWithoutClick != true &&
+                    wheel.reverseWheel == nil && wheel.actions(for: .left).map(\.kind) == [.spaceLeft] &&
+                    wheel.actions(for: .right).map(\.kind) == [.spaceRight] {
+                    bindings[index].reverseWheel = true
+                }
+            }
+        }
+        if revision < 9 {
+            for index in bindings.indices {
+                let binding = bindings[index]
+                guard binding.appID == nil, binding.modifier == .none else { continue }
+                let middle = binding.physical == .middle && binding.button == 2
+                let heldWheel = binding.physical == .thumbWheel && binding.wheelWithoutClick != true
+                guard middle || heldWheel else { continue }
+
+                if middle && binding.actions(for: .hold).map(\.kind) == [.showDesktop] {
+                    bindings[index].setActions([], for: .hold)
+                }
+                if binding.actions(for: .left).map(\.kind) == [.spaceLeft] {
+                    bindings[index].setActions([MacroStep(kind: .displayLeft)], for: .left)
+                }
+                if binding.actions(for: .right).map(\.kind) == [.spaceRight] {
+                    bindings[index].setActions([MacroStep(kind: .displayRight)], for: .right)
                 }
             }
         }
@@ -710,7 +746,7 @@ final class MouseControls: ObservableObject {
         }
     }
 
-    func run(_ binding: MouseBinding, activation: Activation, testing: Bool = false) async {
+    func run(_ binding: MouseBinding, activation: Activation, testing: Bool = false, pointerOrigin: CGPoint? = nil) async {
         guard !running else { return }
         running = true
         defer { running = false }
@@ -719,8 +755,10 @@ final class MouseControls: ObservableObject {
             guard !steps.isEmpty else { throw ControlError(message: "Aggiungi almeno un’azione.") }
             for step in steps { try validate(step) }
             var feedback: String?
-            for step in steps {
-                if let result = try await execute(step, appID: binding.appID) { feedback = result }
+            for (index, step) in steps.enumerated() {
+                if let result = try await execute(step, appID: binding.appID, pointerOrigin: index == 0 ? pointerOrigin : nil) {
+                    feedback = result
+                }
             }
             let result = testing ? "Prova completata" : "Eseguito"
             report(feedback ?? "\(result) · \(binding.name) · \(activation.title)")
@@ -765,17 +803,16 @@ final class MouseControls: ObservableObject {
         let appID = application?.bundleIdentifier
         let wheels = settings.bindings.filter { $0.physical == .thumbWheel }
         let matching = wheels.filter { wheel in
-            guard wheel.appID == nil || wheel.appID == appID else { return false }
+            guard wheel.appID == nil || wheel.appID == appID,
+                  (wheel.wheelWithoutClick == true) != middleHeld else { return false }
             if wheel.wheelWithoutClick == true {
-                guard flags == wheel.modifier.flag, input.unphased || middleHeld || wheel.modifier != .none else { return false }
+                guard flags == wheel.modifier.flag, input.unphased || wheel.modifier != .none else { return false }
             } else {
-                guard middleHeld && !middleUsedByWheel else { return false }
+                guard !middleUsedByWheel else { return false }
             }
             return !wheel.actions(for: wheelDirection(input.delta, binding: wheel)).isEmpty
         }
-        let held = matching.filter { $0.wheelWithoutClick != true }
-        let candidates = held.isEmpty ? matching : held
-        let binding = candidates.first(where: { $0.appID != nil }) ?? candidates.first
+        let binding = matching.first(where: { $0.appID != nil }) ?? matching.first
         let direction = wheelDirection(input.delta, binding: binding ?? wheels.first(where: { $0.appID == nil }))
         if lastWheel != direction { lastWheel = direction }
         if binding == nil { wheelBindingID = nil }
@@ -871,25 +908,33 @@ final class MouseControls: ObservableObject {
         let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         let candidates = settings.bindings.filter { $0.button == input.button && $0.modifier.flag == flags }
         let specific = candidates.filter { $0.appID != nil && $0.appID == bundleID }
-        let matches = specific.isEmpty ? candidates.filter { $0.appID == nil } : specific
+        let global = candidates.filter { $0.appID == nil }
+        let matches = specific.isEmpty ? global : specific
         guard matches.count == 1, let binding = matches.first else { return }
-        presses[input.button] = ButtonPress(bindingID: binding.id, timestamp: input.timestamp, origin: input.position)
+        let fallback = binding.fallbackToGlobal == true && global.count == 1 ? global.first?.id : nil
+        presses[input.button] = ButtonPress(bindingID: binding.id, timestamp: input.timestamp,
+                                            origin: input.position, fallbackBindingID: fallback)
     }
 
     private func endPress(_ input: ButtonEvent) {
         lastButton = MouseBinding.buttonName(input.button)
         guard let press = presses.removeValue(forKey: input.button),
               let activation = press.activation(at: input.position, timestamp: input.timestamp),
-              let binding = settings.bindings.first(where: { $0.id == press.bindingID && $0.button == input.button }),
-              !binding.actions(for: activation).isEmpty else { return }
-        dispatch(binding, activation)
+              let binding = settings.bindings.first(where: { $0.id == press.bindingID && $0.button == input.button }) else { return }
+        if !binding.actions(for: activation).isEmpty {
+            dispatch(binding, activation, pointerOrigin: press.origin)
+        } else if let id = press.fallbackBindingID,
+                  let fallback = settings.bindings.first(where: { $0.id == id && $0.button == input.button }),
+                  !fallback.actions(for: activation).isEmpty {
+            dispatch(fallback, activation, pointerOrigin: press.origin)
+        }
     }
 
-    private func dispatch(_ binding: MouseBinding, _ activation: Activation) {
+    private func dispatch(_ binding: MouseBinding, _ activation: Activation, pointerOrigin: CGPoint? = nil) {
         Task {
             // Run after the current event monitor has returned the release to AppKit.
             guard self.settings.enabled, self.learning == nil else { return }
-            await self.run(binding, activation: activation)
+            await self.run(binding, activation: activation, pointerOrigin: pointerOrigin)
         }
     }
 
@@ -944,7 +989,7 @@ final class MouseControls: ObservableObject {
         }
     }
 
-    private func execute(_ step: MacroStep, appID: String?) async throws -> String? {
+    private func execute(_ step: MacroStep, appID: String?, pointerOrigin: CGPoint?) async throws -> String? {
         let home = FileManager.default.homeDirectoryForCurrentUser
         switch step.kind {
         case .missionControl:
@@ -975,6 +1020,16 @@ final class MouseControls: ObservableObject {
             case .chooseInMissionControl:
                 try open(URL(fileURLWithPath: "/System/Applications/Mission Control.app"))
                 return step.kind == .spaceLeft ? "Scegli lo Spazio precedente nella barra in alto." : "Scegli lo Spazio successivo nella barra in alto."
+            }
+        case .displayLeft, .displayRight:
+            let direction: DisplayNavigator.Direction = step.kind == .displayLeft ? .left : .right
+            switch DisplayNavigator.move(direction, from: pointerOrigin) {
+            case .moved:
+                break
+            case .noDisplayInDirection:
+                return direction == .left ? "Nessun monitor a sinistra." : "Nessun monitor a destra."
+            case .unavailable:
+                throw ControlError(message: "Il puntatore non è disponibile per cambiare monitor.")
             }
         case .finder:
             try open(home)
