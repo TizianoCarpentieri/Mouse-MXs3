@@ -1,6 +1,6 @@
 # MX Control
 
-MX Control configura Logitech MX Master 3S con l’account corrente. Include una finestra Mac con macro e gesti, una finestra Windows con i controlli HID++ e il collegamento al Mac, e una CLI Rust condivisa.
+MX Control configura Logitech MX Master 3S con l’account corrente. Include app native per Windows e macOS con macro e gesti, una CLI Rust per il firmware e Flow per passare dal Mac al PC.
 
 ## Passaggio al bordo tra Mac e Windows
 
@@ -47,7 +47,7 @@ In **Puntatore e scroll** puoi regolare le velocità del mouse Bluetooth per la 
 Apri il programma da questa cartella nel Terminale.
 
 ```bash
-./dist/mx-control-mac
+./target/release/mx-control
 ```
 
 Il prompt accetta `help`, `esci` e questi comandi. Puoi passarli anche direttamente all’eseguibile.
@@ -66,9 +66,17 @@ Su questo Mac, la configurazione avanzata del mouse via Bluetooth richiede che m
 
 ## Sul PC Windows 11
 
-Apri [MX Control per Windows x64](dist/mx-control-windows-x64.exe), oppure [la build ARM64](dist/mx-control-windows-arm64.exe) su un PC Windows con processore ARM. Sono eseguibili portatili. La finestra contiene **Collega al Mac** e i comandi **Stato mouse**, **Imposta DPI** e **Modalità della rotella**.
+Apri [MX Control per Windows x64](dist/mx-control-windows-x64.exe), oppure [la build ARM64](dist/mx-control-windows-arm64.exe) su un PC Windows con processore ARM. Sono eseguibili portatili. Per usare tasti e macro, collega il mouse direttamente al PC via Bluetooth o con un Logi Bolt già abbinato.
 
-Per configurare l’hardware direttamente su Windows, seleziona un canale libero con il pulsante Easy-Switch sotto il mouse. Tienilo premuto per tre secondi, poi seleziona **MX Master 3S** nelle impostazioni Bluetooth del PC. Conserva il canale del Mac e riattivalo per usare Flow. I comandi da terminale restano accessibili passando gli argomenti, per esempio `.\mx-control-windows-x64.exe status`. L’editor dei gesti personalizzati è nella versione macOS. La prova finale con il mouse fisico sul PC va fatta dopo l’abbinamento. [Guida Logitech all’abbinamento](https://support.logi.com/hc/en-us/articles/5218056588311-Getting-Started-MX-Master-3S)
+1. Per abbinare il PC via Bluetooth, seleziona un canale libero con Easy-Switch. Tienilo premuto per tre secondi e scegli **MX Master 3S** nelle impostazioni Bluetooth. Conserva il canale del Mac per usare Flow. [Guida Logitech all’abbinamento](https://support.logi.com/hc/en-us/articles/5218056588311-Getting-Started-MX-Master-3S)
+2. In **Tasti e macro**, attiva le personalizzazioni. Il tasto sotto il pollice parte con **Win+Tab** al clic breve, **Win+D** con una pressione di almeno 0,45 secondi e il cambio di desktop con i gesti a sinistra e a destra. Per fare un gesto, tieni il tasto premuto, muovi il mouse e rilascia.
+3. Scegli un controllo e un’attivazione. Lascia **Tutte le app** per un’assegnazione generale, oppure scrivi il nome dell’eseguibile, per esempio `explorer.exe`. Le assegnazioni di quell’app prevalgono per le singole attivazioni. Aggiungi, riordina o sostituisci le azioni. **Prova** esegue la macro selezionata e ogni modifica viene salvata in `%LOCALAPPDATA%\MX Control\windows.json`.
+
+Le macro possono eseguire scorciatoie come `Ctrl+C` o `Mute`, aprire un’app, un file, una cartella o un sito, e attendere tra due azioni. Tasti laterali, clic centrale, tasto MagSpeed e rotellina sono configurabili secondo le capacità indicate nella finestra. Per i tasti personalizzati il clic viene deciso al rilascio, così la stessa pressione può distinguere clic, pressione lunga e gesto. I clic principali restano disponibili durante tutta la configurazione.
+
+Puoi minimizzare la finestra mentre usi le macro o togliere la spunta per ripristinare il comportamento del mouse. MX Control usa direttamente le notifiche HID++ dell’MX Master 3S. Durante l’uso delle macro, chiudi Logi Options+ se sta gestendo le assegnazioni dello stesso dispositivo. Windows può rifiutare le scorciatoie nelle finestre eseguite come amministratore. [SendInput e isolamento UIPI](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput)
+
+In **Mouse e rotelle** leggi batteria, DPI, modalità MagSpeed e canali Easy-Switch, scegli una risoluzione supportata e regola la soglia SmartShift. **Flow da Mac** ospita il collegamento via rete. I comandi da terminale restano disponibili, per esempio `.\mx-control-windows-x64.exe status`. Con più interfacce puoi aprire la finestra passando `--endpoint` e, per Bolt, `--bolt-device` secondo i valori indicati da `list`.
 
 ## Comandi HID++
 
@@ -91,5 +99,7 @@ Con più interfacce usa il numero indicato da `list`, ad esempio `status --endpo
 Con una toolchain Rust stabile e gli strumenti di compilazione locali, esegui `cargo build --release --locked` su macOS o Windows e `cargo test --locked` per i test di protocollo.
 
 Su macOS, `mac-app/build.sh target/release/mx-control` crea il bundle con il binario Rust e Swift. Il bundle è firmato ad hoc per l’uso locale.
+
+La [verifica GitHub Actions](https://github.com/TizianoCarpentieri/Mouse-MXs3/actions/workflows/check.yml) produce gli eseguibili e i bundle per entrambe le architetture di Windows e macOS.
 
 Riferimenti tecnici. [HIDAPI](https://docs.rs/hidapi/latest/hidapi/) · [Comandi HID++ documentati in Solaar](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/settings_templates.py) · [Lettura di batteria, tasti e canali in Solaar](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/hidpp20.py)

@@ -108,7 +108,7 @@ fn main() -> ExitCode {
     let result = if cli.command.is_none() && cfg!(windows) {
         #[cfg(windows)]
         {
-            windows::show()
+            windows::show(cli.endpoint, cli.bolt_device)
         }
         #[cfg(not(windows))]
         {
@@ -266,21 +266,30 @@ fn endpoint_note(endpoint: &Endpoint) -> &'static str {
 }
 
 fn open_mouse(cli: &Cli, api: &HidApi, interfaces: &[Endpoint]) -> Result<Mouse<HidDevice>> {
-    if let Some(id) = cli.endpoint {
+    find_mouse(api, interfaces, cli.endpoint, cli.bolt_device).map(|(_, mouse)| mouse)
+}
+
+fn find_mouse(
+    api: &HidApi,
+    interfaces: &[Endpoint],
+    endpoint: Option<usize>,
+    bolt_device: Option<u8>,
+) -> Result<(usize, Mouse<HidDevice>)> {
+    if let Some(id) = endpoint {
         let interface = id
             .checked_sub(1)
             .and_then(|index| interfaces.get(index))
             .context("Interfaccia inesistente. Consulta `list`.")?;
-        return open_endpoint(api, interface, cli.bolt_device);
+        return Ok((id, open_endpoint(api, interface, bolt_device)?));
     }
 
     let mut errors = Vec::new();
     let mut connected = None;
     for (index, interface) in interfaces.iter().enumerate() {
-        if cli.bolt_device.is_some() && interface.link != Link::Bolt {
+        if bolt_device.is_some() && interface.link != Link::Bolt {
             continue;
         }
-        match open_endpoint(api, interface, cli.bolt_device) {
+        match open_endpoint(api, interface, bolt_device) {
             Ok(mouse) => {
                 if let Some((previous, _)) = connected {
                     bail!(
@@ -293,8 +302,8 @@ fn open_mouse(cli: &Cli, api: &HidApi, interfaces: &[Endpoint]) -> Result<Mouse<
             Err(error) => errors.push(format!("{} {} ({error:#})", index + 1, interface.name)),
         }
     }
-    if let Some((_, mouse)) = connected {
-        return Ok(mouse);
+    if let Some(connected) = connected {
+        return Ok(connected);
     }
     if errors.is_empty() {
         bail!("Nessun dispositivo corrispondente. Consulta `list`.");

@@ -396,10 +396,10 @@ final class MouseControls: ObservableObject {
         trackApps()
         let mask: NSEvent.EventTypeMask = [.otherMouseDown, .otherMouseDragged, .otherMouseUp, .scrollWheel]
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
-            self?.enqueue(event)
+            MainActor.assumeIsolated { self?.receiveEvent(event) }
         }
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
-            self?.enqueue(event)
+            MainActor.assumeIsolated { self?.receiveEvent(event) }
             return event
         }
         listening = globalMonitor != nil
@@ -523,13 +523,14 @@ final class MouseControls: ObservableObject {
         }
     }
 
-    private nonisolated func enqueue(_ event: NSEvent) {
+    private func receiveEvent(_ event: NSEvent) {
+        guard !flow.remote else { return }
         if event.type == .scrollWheel {
             guard let input = WheelEvent(event) else { return }
-            Task { @MainActor [weak self] in self?.receiveWheel(input) }
+            receiveWheel(input)
         } else {
-            let input = ButtonEvent(event)
-            Task { @MainActor [weak self] in self?.receive(input) }
+            if event.type == .otherMouseDragged && presses[event.buttonNumber] == nil { return }
+            receive(ButtonEvent(event))
         }
     }
 
@@ -541,7 +542,6 @@ final class MouseControls: ObservableObject {
     }
 
     private func receiveWheel(_ input: WheelEvent) {
-        guard !flow.remote else { return }
         let binding = settings.bindings.first { $0.physical == .thumbWheel }
         let flags = input.modifiers.intersection([.option, .shift, .control, .command])
         let configuredModifier = binding.map {
@@ -551,7 +551,8 @@ final class MouseControls: ObservableObject {
         if !connected { refreshConnection() }
         guard connected else { return }
         let delta = binding?.reverseWheel == true ? -input.delta : input.delta
-        lastWheel = delta > 0 ? .left : .right
+        let direction: Activation = delta > 0 ? .left : .right
+        if lastWheel != direction { lastWheel = direction }
         guard settings.enabled, learning == nil, let binding else { return }
         let standalone = binding.wheelWithoutClick == true
         guard standalone ? flags == binding.modifier.flag : middleHeld && !middleUsedByWheel else { return }
@@ -562,7 +563,6 @@ final class MouseControls: ObservableObject {
     }
 
     private func receive(_ input: ButtonEvent) {
-        guard !flow.remote else { return }
         guard input.button >= 2 else { return }
         if input.type == .otherMouseDragged {
             presses[input.button]?.observe(input.position)
@@ -646,8 +646,7 @@ final class MouseControls: ObservableObject {
 
     private func dispatch(_ binding: MouseBinding, _ activation: Activation) {
         Task {
-            // Let the foreground application finish handling the release.
-            try? await Task.sleep(nanoseconds: 80_000_000)
+            // Run after the current event monitor has returned the release to AppKit.
             guard self.settings.enabled, self.learning == nil else { return }
             await self.run(binding, activation: activation)
         }

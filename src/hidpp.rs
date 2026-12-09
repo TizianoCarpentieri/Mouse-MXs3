@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+#[cfg(windows)]
+use std::collections::VecDeque;
 use std::fmt;
 use std::time::{Duration, Instant};
 
@@ -82,6 +84,10 @@ pub struct Session<T> {
     pub version: (u8, u8),
     software_id: u8,
     features: HashMap<u16, Option<u8>>,
+    #[cfg(windows)]
+    notifications: VecDeque<Report>,
+    #[cfg(windows)]
+    subscribed: Vec<u8>,
 }
 
 impl<T: Transport> Session<T> {
@@ -93,6 +99,10 @@ impl<T: Transport> Session<T> {
             version: (0, 0),
             software_id: 0x09,
             features: HashMap::new(),
+            #[cfg(windows)]
+            notifications: VecDeque::new(),
+            #[cfg(windows)]
+            subscribed: Vec::new(),
         }
     }
 
@@ -155,6 +165,32 @@ impl<T: Transport> Session<T> {
         Ok(None)
     }
 
+    #[cfg(windows)]
+    pub fn subscribe(&mut self, features: &[u8]) {
+        self.notifications.clear();
+        self.subscribed.clear();
+        self.subscribed.extend_from_slice(features);
+    }
+
+    #[cfg(windows)]
+    pub fn next_event(&mut self, timeout: Duration) -> Result<Option<Report>> {
+        if let Some(report) = self.notifications.pop_front() {
+            return Ok(Some(report));
+        }
+        let deadline = Instant::now() + timeout;
+        while let Some(report) = self.read_until(deadline)? {
+            if self.is_event(&report) {
+                return Ok(Some(report));
+            }
+        }
+        Ok(None)
+    }
+
+    #[cfg(windows)]
+    fn is_event(&self, report: &Report) -> bool {
+        report.address & 0x0f == 0 && self.subscribed.contains(&report.feature)
+    }
+
     fn request(&mut self, feature: u8, function: u8, parameters: &[u8]) -> Result<[u8; 20]> {
         if function > 0x0f || parameters.len() > 16 {
             bail!("Richiesta HID++ fuori formato");
@@ -200,6 +236,10 @@ impl<T: Transport> Session<T> {
                 && marker.is_none_or(|value| reply.payload[2] == value)
             {
                 return Ok(reply);
+            }
+            #[cfg(windows)]
+            if self.is_event(&reply) && self.notifications.len() < 512 {
+                self.notifications.push_back(reply);
             }
         }
         Err(ProtocolError::Timeout.into())
@@ -288,5 +328,19 @@ mod tests {
                 code: 8
             })
         ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn preserves_subscribed_notifications_while_reading_hardware_settings() {
+        let transport = ScriptedHid::default();
+        transport.reads.borrow_mut().extend([
+            vec![0x10, 0xff, 9, 0, 0, 0xc3, 0],
+            vec![0x10, 0xff, 8, 0x1a, 75, 4, 0],
+        ]);
+        let mut session = Session::new(transport, Link::Bluetooth);
+        session.subscribe(&[9]);
+        assert_eq!(session.call(8, 1, &[]).unwrap().payload(1).unwrap()[0], 75);
+        assert_eq!(session.next_event(TIMEOUT).unwrap().unwrap().feature, 9);
     }
 }

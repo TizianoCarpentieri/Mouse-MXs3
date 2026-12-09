@@ -36,7 +36,7 @@ pub struct Endpoint {
     pub link: Link,
     pub usage_page: u16,
     pub usage: u16,
-    path: CString,
+    pub(crate) path: CString,
 }
 
 impl Endpoint {

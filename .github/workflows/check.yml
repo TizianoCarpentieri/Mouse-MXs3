@@ -10,7 +10,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        include:
+          - os: macos-15-intel
+            package: MX-Control-macOS-Intel.zip
+          - os: macos-latest
+            package: MX-Control-macOS-AppleSilicon.zip
+          - os: windows-latest
+            package: mx-control-windows-x64.exe
+          - os: windows-11-arm
+            package: mx-control-windows-arm64.exe
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
@@ -23,6 +31,16 @@ jobs:
       - run: cargo test --locked
       - run: cargo build --locked --release
       - if: runner.os == 'Windows'
-        run: .\target\release\mx-control.exe flow join --help
+        run: |
+          .\target\release\mx-control.exe flow join --help
+          Copy-Item .\target\release\mx-control.exe "dist/${{ matrix.package }}"
       - if: runner.os == 'macOS'
-        run: mac-app/build.sh target/release/mx-control
+        run: |
+          mac-app/build.sh target/release/mx-control
+          rm -f "dist/${{ matrix.package }}"
+          ditto -c -k --keepParent "dist/MX Control.app" "dist/${{ matrix.package }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.os }}
+          path: dist/${{ matrix.package }}
+          if-no-files-found: error

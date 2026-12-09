@@ -7,6 +7,9 @@ use clap::ValueEnum;
 use crate::hidpp::{ProtocolError, Report, Session};
 use crate::transport::{Link, Transport};
 
+#[cfg(windows)]
+pub mod controls;
+
 const DEVICE_NAME: u16 = 0x0005;
 const FEATURE_SET: u16 = 0x0001;
 const UNIFIED_BATTERY: u16 = 0x1004;
@@ -187,6 +190,16 @@ impl<T: Transport> Mouse<T> {
         Ok(wheel_label(data[0], data[1]))
     }
 
+    #[cfg(windows)]
+    pub fn toggle_wheel(&mut self) -> Result<()> {
+        let (feature, get) = self.wheel_feature()?;
+        let reply = self.session.call(feature, get, &[])?;
+        let next = if reply.payload(1)?[0] == 1 { 2 } else { 1 };
+        // A zero threshold preserves the configured SmartShift sensitivity.
+        self.session.call(feature, get + 1, &[next, 0])?;
+        Ok(())
+    }
+
     pub fn set_wheel(&mut self, mode: WheelMode, threshold: Option<u8>) -> Result<String> {
         let (feature, get) = self.wheel_feature()?;
         let (mode, threshold) = wheel_setting(mode, threshold)?;
@@ -284,28 +297,18 @@ impl<T: Transport> Mouse<T> {
         mut event: impl FnMut(Gesture),
     ) -> Result<()> {
         let feature = self.session.feature(REPROG_CONTROLS)?;
-        let count = self.session.call(feature, 0, &[])?.payload(1)?[0];
         let mut supported = false;
-        for index in 0..count {
-            let reply = self.session.call(feature, 1, &[index])?;
-            let details = reply.payload(9)?;
-            if be16(details) == GESTURE_BUTTON {
-                supported = details[4] & 0x20 != 0 && details[8] & 1 != 0;
+        for (cid, flags) in self.button_capabilities(feature)? {
+            if cid == GESTURE_BUTTON {
+                supported = flags & 0x120 == 0x120;
                 break;
             }
         }
         ensure!(supported, "Il tasto gesti non espone diversione e RawXY");
 
-        let cid = GESTURE_BUTTON.to_be_bytes();
-        let previous = self.session.call(feature, 2, &cid)?;
-        let previous = previous.payload(3)?;
-        ensure!(
-            be16(previous) == GESTURE_BUTTON,
-            "Risposta riferita a un tasto diverso"
-        );
-        let old_flags = previous[2] & GESTURE_FLAGS;
+        let old_flags = self.reporting(feature, GESTURE_BUTTON)? & GESTURE_FLAGS;
         let capture = self
-            .set_gesture_reporting(feature, GESTURE_FLAGS)
+            .set_reporting(feature, GESTURE_BUTTON, GESTURE_FLAGS, GESTURE_FLAGS)
             .and_then(|()| {
                 let deadline = Instant::now() + duration;
                 let mut held = false;
@@ -324,7 +327,7 @@ impl<T: Transport> Mouse<T> {
                 }
                 Ok(())
             });
-        let restore = self.set_gesture_reporting(feature, old_flags);
+        let restore = self.set_reporting(feature, GESTURE_BUTTON, GESTURE_FLAGS, old_flags);
         match (capture, restore) {
             (Ok(()), Ok(())) => Ok(()),
             (Err(error), Ok(())) => Err(error),
@@ -335,16 +338,32 @@ impl<T: Transport> Mouse<T> {
         }
     }
 
-    fn set_gesture_reporting(&mut self, feature: u8, flags: u8) -> Result<()> {
-        let [hi, lo] = GESTURE_BUTTON.to_be_bytes();
-        // Both valid bits are set, and remap = 0 preserves the original mapping.
-        self.session
-            .call(feature, 3, &[hi, lo, flags | (GESTURE_FLAGS << 1), 0, 0])?;
-        let reply = self.session.call(feature, 2, &[hi, lo])?;
+    fn button_capabilities(&mut self, feature: u8) -> Result<Vec<(u16, u16)>> {
+        let count = self.session.call(feature, 0, &[])?.payload(1)?[0];
+        (0..count)
+            .map(|index| {
+                let reply = self.session.call(feature, 1, &[index])?;
+                let data = reply.payload(9)?;
+                Ok((be16(data), u16::from_le_bytes([data[4], data[8]])))
+            })
+            .collect()
+    }
+
+    fn reporting(&mut self, feature: u8, cid: u16) -> Result<u8> {
+        let reply = self.session.call(feature, 2, &cid.to_be_bytes())?;
         let data = reply.payload(3)?;
+        ensure!(be16(data) == cid, "Risposta riferita a un tasto diverso");
+        Ok(data[2])
+    }
+
+    fn set_reporting(&mut self, feature: u8, cid: u16, mask: u8, flags: u8) -> Result<()> {
+        let [hi, lo] = cid.to_be_bytes();
+        // Change only the selected bits. A zero remap preserves the current mapping.
+        self.session
+            .call(feature, 3, &[hi, lo, flags | (mask << 1), 0, 0])?;
         ensure!(
-            be16(data) == GESTURE_BUTTON && data[2] & GESTURE_FLAGS == flags,
-            "Il mouse non ha confermato la configurazione del tasto gesti"
+            self.reporting(feature, cid)? & mask == flags,
+            "Il mouse non ha confermato la configurazione del tasto 0x{cid:04X}"
         );
         Ok(())
     }

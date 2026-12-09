@@ -82,6 +82,9 @@ final class FlowController: ObservableObject {
     private var edgeTimer: Timer?
     private var shields: [NSPanel] = []
     private var parkPoint = CGPoint.zero
+    private var cursorDetached = false
+    private var pendingMove: (x: Int, y: Int)?
+    private var moveScheduled = false
     private var cooldown = 0.0
     private var edgeEnteredAt: TimeInterval?
 
@@ -221,12 +224,10 @@ final class FlowController: ObservableObject {
             .scrollWheel
         ]
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
-            let snapshot = FlowInput(event)
-            DispatchQueue.main.async { [weak self] in self?.handle(snapshot) }
+            MainActor.assumeIsolated { self?.handle(event) }
         }
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
-            let snapshot = FlowInput(event)
-            DispatchQueue.main.async { [weak self] in self?.handle(snapshot) }
+            MainActor.assumeIsolated { self?.handle(event) }
             return event
         }
         screenObserver = NotificationCenter.default.addObserver(
@@ -283,9 +284,9 @@ final class FlowController: ObservableObject {
         }
     }
 
-    private func handle(_ input: FlowInput) {
+    private func handle(_ event: NSEvent) {
         guard connected, remote else { return }
-        handleRemote(input)
+        handleRemote(FlowInput(event))
     }
 
     private func checkEdge() {
@@ -336,6 +337,7 @@ final class FlowController: ObservableObject {
             message = "macOS non ha reso disponibile il puntatore."
             return
         }
+        cursorDetached = CGAssociateMouseAndMouseCursorPosition(0) == .success
         remote = true
         if send(["type": "enter", "side": side.rawValue, "y": y]) {
             message = "Mouse su Windows. Torna dal bordo di ingresso."
@@ -369,19 +371,18 @@ final class FlowController: ObservableObject {
     private func handleRemote(_ input: FlowInput) {
         switch input.kind {
         case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
-            if input.dx != 0 || input.dy != 0 {
-                if !send(["type": "move", "dx": input.dx.clamped(to: -4096...4096),
-                          "dy": input.dy.clamped(to: -4096...4096)]) { return }
-            }
-            if input.location != parkPoint && CGWarpMouseCursorPosition(parkPoint) != .success {
+            queueMovement(x: input.dx, y: input.dy)
+            if !cursorDetached && input.location != parkPoint && CGWarpMouseCursorPosition(parkPoint) != .success {
                 leaveFromMac()
             }
         case .scrollWheel:
+            guard flushMovement() else { return }
             if input.scrollX != 0 || input.scrollY != 0 {
                 _ = send(["type": "wheel", "x": input.scrollX.clamped(to: -1200...1200),
                           "y": input.scrollY.clamped(to: -1200...1200)])
             }
         default:
+            guard flushMovement() else { return }
             let names = ["left", "right", "middle", "back", "forward"]
             guard names.indices.contains(input.button) else { return }
             let down = [NSEvent.EventType.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(input.kind)
@@ -393,8 +394,39 @@ final class FlowController: ObservableObject {
         }
     }
 
+    private func queueMovement(x: Int, y: Int) {
+        guard x != 0 || y != 0 else { return }
+        let next = (x: x.clamped(to: -4096...4096), y: y.clamped(to: -4096...4096))
+        if let pending = pendingMove {
+            let dx = pending.x + next.x
+            let dy = pending.y + next.y
+            if (pending.x * next.x >= 0 && pending.y * next.y >= 0) && abs(dx) <= 4096 && abs(dy) <= 4096 {
+                pendingMove = (dx, dy)
+            } else {
+                guard flushMovement() else { return }
+                pendingMove = next
+            }
+        } else {
+            pendingMove = next
+        }
+        guard !moveScheduled else { return }
+        moveScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.moveScheduled = false
+            _ = self.flushMovement()
+        }
+    }
+
+    private func flushMovement() -> Bool {
+        guard let pending = pendingMove else { return true }
+        pendingMove = nil
+        return send(["type": "move", "dx": pending.x, "dy": pending.y])
+    }
+
     private func leaveFromMac() {
         guard remote else { return }
+        pendingMove = nil
         if send(["type": "leave"]) {
             releaseCapture()
             message = "Mouse sul Mac."
@@ -404,6 +436,11 @@ final class FlowController: ObservableObject {
     private func releaseCapture(y: Int? = nil) {
         let wasRemote = remote
         remote = false
+        pendingMove = nil
+        if cursorDetached {
+            _ = CGAssociateMouseAndMouseCursorPosition(1)
+            cursorDetached = false
+        }
         for panel in shields { panel.orderOut(nil) }
         shields.removeAll()
         edgeEnteredAt = nil
