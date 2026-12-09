@@ -403,7 +403,7 @@ impl Connected {
                 }
                 self.last_wheel = Some(now);
                 if delta == 0 {
-                    return Ok(());
+                    return Ok(false);
                 }
                 let delta = if settings.reverse_wheel {
                     -delta

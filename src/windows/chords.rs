@@ -41,6 +41,7 @@ impl Chords {
         }
     }
 
+    #[allow(deprecated)] // Keep the project's Rust 1.85 compatibility.
     pub fn buttons(&self, held: u8) -> u8 {
         let old = self
             .sides
@@ -55,6 +56,7 @@ impl Chords {
         self.active.load(Ordering::Acquire) && self.consume(BACK)
     }
 
+    #[allow(deprecated)] // Keep the project's Rust 1.85 compatibility.
     fn consume(&self, button: u8) -> bool {
         self.sides
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
