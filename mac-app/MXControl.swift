@@ -249,7 +249,9 @@ private struct ControlWindow: View {
 
     private func summary(_ binding: MouseBinding) -> String {
         if binding.physical == .thumbWheel {
-            return binding.wheelWithoutClick == true ? "Rotazione a sinistra e a destra" : "Tieni premuta la rotella centrale"
+            if binding.wheelWithoutClick != true { return "Tieni premuta la rotella centrale" }
+            if binding.modifier != .none { return "\(binding.modifier.title) + rotellina" }
+            return "Rotazione a sinistra e a destra"
         }
         guard binding.button != nil else { return "Da rilevare sul mouse" }
         let short = binding.steps.first?.kind.title ?? "Clic originale"
@@ -440,12 +442,20 @@ private struct BindingEditor: View {
                     ForEach(Modifier.allCases) { Text($0.title).tag($0) }
                 }
                 .fixedSize()
+                if binding.appID != nil {
+                    Toggle("Solo sulla barra in alto", isOn: Binding(
+                        get: { binding.wheelAtWindowTop ?? false },
+                        set: { binding.wheelAtWindowTop = $0 }
+                    ))
+                }
             }
             Toggle("Inverti sinistra e destra", isOn: Binding(
                 get: { binding.reverseWheel ?? false },
                 set: { binding.reverseWheel = $0 }
             ))
-            Text("Gira la rotellina per controllare il verso. Lo scorrimento originale può arrivare all’app in uso.")
+            Text(standalone.wrappedValue && binding.appID != nil && binding.wheelAtWindowTop == true
+                 ? "Porta il puntatore sulla barra in alto nella finestra attiva. Nella pagina la rotellina scorre in orizzontale."
+                 : "Gira la rotellina per controllare il verso. L’app in uso può ricevere anche lo scorrimento originale.")
                 .font(.caption)
                 .foregroundColor(.secondary)
             if let wheel = controls.lastWheel {

@@ -152,6 +152,7 @@ struct MouseBinding: Codable, Identifiable {
     var physical: PhysicalControl?
     var wheelWithoutClick: Bool?
     var reverseWheel: Bool?
+    var wheelAtWindowTop: Bool?
 
     func actions(for activation: Activation) -> [MacroStep] {
         activation == .tap ? steps : extraSteps?[activation.rawValue] ?? []
@@ -210,11 +211,11 @@ struct MouseBinding: Codable, Identifiable {
             MouseBinding(name: PhysicalControl.mode.title, button: nil, modifier: .none, steps: [], physical: .mode)
         ]
         let browsers = TabBrowser.allCases.map { browser in
-            MouseBinding(name: PhysicalControl.thumbWheel.title, button: nil, modifier: .none,
+            MouseBinding(name: PhysicalControl.thumbWheel.title, button: nil, modifier: .option,
                          appID: browser.rawValue, appName: browser.title, steps: [], extraSteps: [
                             Activation.left.rawValue: [MacroStep(kind: .previousTab)],
                             Activation.right.rawValue: [MacroStep(kind: .nextTab)]
-                         ], physical: .thumbWheel, wheelWithoutClick: true)
+                         ], physical: .thumbWheel, wheelWithoutClick: true, reverseWheel: true)
         }
         return mouse + browsers
     }
@@ -299,8 +300,63 @@ private struct WheelEvent {
     }
 }
 
+struct WheelWindowHeader {
+    struct Window {
+        let owner: pid_t
+        let bounds: CGRect
+    }
+
+    static func contains(_ point: CGPoint, owner: pid_t) -> Bool {
+        var displayID: CGDirectDisplayID = 0
+        var displayCount: UInt32 = 0
+        guard CGGetDisplaysWithPoint(point, 1, &displayID, &displayCount) == .success, displayCount == 1,
+              let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return false }
+        let windows: [Window] = info.compactMap { window in
+            guard window[kCGWindowLayer as String] as? Int == 0,
+                  (window[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let pid = window[kCGWindowOwnerPID as String] as? Int32,
+                  let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds) else { return nil }
+            return Window(owner: pid, bounds: frame)
+        }
+        return contains(point, owner: owner, display: CGDisplayBounds(displayID), windows: windows)
+    }
+
+    static func contains(_ point: CGPoint, owner: pid_t, display: CGRect, windows: [Window]) -> Bool {
+        guard let hit = windows.first(where: { $0.bounds.contains(point) }), hit.owner == owner else { return false }
+        let appWindows = windows.filter { $0.owner == owner }
+        guard let front = appWindows.first(where: { $0.bounds.height >= 120 }),
+              front.bounds.intersects(display) else { return false }
+
+        func spansDisplay(_ frame: CGRect) -> Bool {
+            abs(frame.minX - display.minX) <= 2 && abs(frame.maxX - display.maxX) <= 2
+        }
+
+        // Full-screen Chromium can move its controls down when the menu bar appears.
+        let controls = appWindows.first { window in
+            spansDisplay(window.bounds) && window.bounds.minY - display.minY >= -2
+                && window.bounds.minY - display.minY <= 36 && (24...180).contains(window.bounds.height)
+        }
+        let page = appWindows.first { window in
+            spansDisplay(window.bounds) && abs(window.bounds.maxY - display.maxY) <= 2
+                && window.bounds.height >= display.height * 0.75
+                && (controls != nil || abs(window.bounds.minY - display.minY) <= 2)
+        }
+        if let page {
+            guard let controls, spansDisplay(hit.bounds) else { return false }
+            if page.bounds.minY <= display.minY + 2 {
+                return hit.bounds == controls.bounds && hit.bounds.height <= 64
+            }
+            return point.y >= controls.bounds.minY && point.y < page.bounds.minY
+        }
+
+        return front.bounds == hit.bounds && point.y - front.bounds.minY < 36
+    }
+}
+
 struct UserSettings: Codable {
-    static let currentPresetRevision = 4
+    static let currentPresetRevision = 6
 
     var enabled = true
     var bindings = MouseBinding.presets
@@ -345,15 +401,32 @@ struct UserSettings: Codable {
                 }
             }
         }
-        let hasGlobalBrowserInput = bindings.contains {
-            $0.physical == .thumbWheel && $0.appID == nil && $0.wheelWithoutClick == true && $0.modifier == .none
+        if revision < 4 {
+            for preset in MouseBinding.presets {
+                if preset.appID == nil && revision >= 3 { continue }
+                if preset.appID != nil && bindings.contains(where: {
+                    $0.physical == .thumbWheel && ($0.appID == preset.appID ||
+                        ($0.appID == nil && $0.wheelWithoutClick == true && $0.modifier == preset.modifier))
+                }) { continue }
+                addPreset(preset)
+            }
         }
-        for preset in MouseBinding.presets {
-            if preset.appID == nil && revision >= 3 { continue }
-            if preset.appID != nil && (hasGlobalBrowserInput || bindings.contains(where: {
-                $0.physical == .thumbWheel && $0.appID == preset.appID
-            })) { continue }
-            addPreset(preset)
+        if revision < 6 {
+            let optionScopes = Set(bindings.filter {
+                $0.physical == .thumbWheel && $0.wheelWithoutClick == true && $0.modifier == .option
+            }.map(\.appID))
+            for index in bindings.indices {
+                let wheel = bindings[index]
+                if !optionScopes.contains(nil) && !optionScopes.contains(wheel.appID) &&
+                    wheel.physical == .thumbWheel && wheel.wheelAtWindowTop != false &&
+                    wheel.wheelWithoutClick == true &&
+                    wheel.modifier == .none && wheel.appID.flatMap(TabBrowser.init(rawValue:)) != nil &&
+                    wheel.actions(for: .left).map(\.kind) == [.previousTab] && wheel.actions(for: .right).map(\.kind) == [.nextTab] {
+                    bindings[index].modifier = .option
+                    bindings[index].wheelAtWindowTop = false
+                    if wheel.reverseWheel == nil { bindings[index].reverseWheel = true }
+                }
+            }
         }
         presetRevision = Self.currentPresetRevision
     }
@@ -688,7 +761,8 @@ final class MouseControls: ObservableObject {
         guard input.unphased || middleHeld || !flags.isEmpty else { return }
         if !connected { refreshConnection() }
         guard connected else { return }
-        let appID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let application = NSWorkspace.shared.frontmostApplication
+        let appID = application?.bundleIdentifier
         let wheels = settings.bindings.filter { $0.physical == .thumbWheel }
         let matching = wheels.filter { wheel in
             guard wheel.appID == nil || wheel.appID == appID else { return false }
@@ -704,8 +778,16 @@ final class MouseControls: ObservableObject {
         let binding = candidates.first(where: { $0.appID != nil }) ?? candidates.first
         let direction = wheelDirection(input.delta, binding: binding ?? wheels.first(where: { $0.appID == nil }))
         if lastWheel != direction { lastWheel = direction }
+        if binding == nil { wheelBindingID = nil }
         guard settings.enabled, learning == nil, let binding else { return }
         if middleHeld && middleUsedByWheel { return }
+        if binding.wheelWithoutClick == true && binding.wheelAtWindowTop == true && binding.appID != nil {
+            guard let point = CGEvent(source: nil)?.location, let application,
+                  WheelWindowHeader.contains(point, owner: application.processIdentifier) else {
+                wheelBindingID = nil
+                return
+            }
+        }
         if wheelBindingID != binding.id {
             wheelBindingID = binding.id
             wheelTurn = HorizontalWheelTurn()
