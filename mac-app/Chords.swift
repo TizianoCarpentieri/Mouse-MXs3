@@ -37,14 +37,14 @@ final class MacChords {
         ), let stream = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0) else { return false }
         tap = port
         source = stream
-        CFRunLoopAddSource(CFRunLoopGetMain(), stream, kCFRunLoopCommonModes)
+        CFRunLoopAddSource(CFRunLoopGetMain(), stream, .commonModes)
         CGEvent.tapEnable(tap: port, enable: true)
         return true
     }
 
     func stop() {
         cancel()
-        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes) }
+        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         if let tap { CFMachPortInvalidate(tap) }
         source = nil
         tap = nil

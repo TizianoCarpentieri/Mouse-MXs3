@@ -414,8 +414,13 @@ final class MouseControls: ObservableObject {
                 (self.connected || self.modeDeviceConnected) && !self.flow.remote && self.learning == nil
         }
         modeWatcher.status = { [weak self] status, connected in
-            self?.modeStatus = status
-            self?.modeDeviceConnected = connected
+            guard let self else { return }
+            self.modeStatus = status
+            if self.modeDeviceConnected != connected {
+                self.modeDeviceConnected = connected
+                self.refreshConnection()
+                if !connected { self.chordMonitor.cancel() }
+            }
         }
         flowSubscription = flow.$remote.dropFirst().sink { [weak self] remote in
             self?.resetInput()
