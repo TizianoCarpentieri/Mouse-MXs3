@@ -14,6 +14,7 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Graphics::Gdi::{
     GetStockObject, UpdateWindow, COLOR_WINDOW, DEFAULT_GUI_FONT,
 };
+use windows_sys::Win32::System::Console::FreeConsole;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemServices::SS_NOPREFIX;
 use windows_sys::Win32::System::Threading::CreateMutexW;
@@ -150,6 +151,8 @@ struct Ui {
 }
 
 pub fn show(endpoint: Option<usize>, slot: Option<u8>) -> Result<()> {
+    // Device selectors can be passed when opening the GUI from a terminal.
+    unsafe { FreeConsole() };
     if let Err(error) = run(endpoint, slot) {
         unsafe {
             MessageBoxW(

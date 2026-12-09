@@ -129,7 +129,11 @@ pub struct Settings {
     pub enabled: bool,
     pub reverse_wheel: bool,
     pub bindings: Vec<Binding>,
+    #[serde(default)]
+    defaults_revision: u8,
 }
+
+const DEFAULTS_REVISION: u8 = 1;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -142,26 +146,61 @@ impl Default for Settings {
             (Trigger::Right, "Win+Ctrl+Right"),
         ]
         .into_iter()
-        .map(|(trigger, shortcut)| Binding {
-            control: Control::Thumb,
-            trigger,
-            app: String::new(),
-            actions: vec![Action::Shortcut(shortcut.into())],
-        })
+        .map(|(trigger, shortcut)| shortcut_binding(Control::Thumb, trigger, "", shortcut))
         .collect();
-        Self {
-            enabled: false,
+        let mut settings = Self {
+            enabled: true,
             reverse_wheel: false,
             bindings,
-        }
+            defaults_revision: 0,
+        };
+        settings.add_default_bindings();
+        settings
     }
 }
 
 impl Settings {
+    fn add_default_bindings(&mut self) -> bool {
+        if self.defaults_revision >= DEFAULTS_REVISION {
+            return false;
+        }
+
+        for (control, shortcut) in [(Control::Back, "Win+E"), (Control::Forward, "Win+Shift+S")] {
+            if !self
+                .bindings
+                .iter()
+                .any(|binding| binding.control == control)
+            {
+                self.bindings
+                    .push(shortcut_binding(control, Trigger::Hold, "", shortcut));
+            }
+        }
+        if !self
+            .bindings
+            .iter()
+            .any(|binding| binding.control == Control::ThumbWheel)
+        {
+            for app in ["msedge.exe", "chrome.exe", "firefox.exe"] {
+                self.bindings.extend([
+                    shortcut_binding(Control::ThumbWheel, Trigger::Left, app, "Ctrl+PageUp"),
+                    shortcut_binding(Control::ThumbWheel, Trigger::Right, app, "Ctrl+PageDown"),
+                ]);
+            }
+        }
+        self.defaults_revision = DEFAULTS_REVISION;
+        true
+    }
+
     pub fn load(path: &Path) -> Result<Self> {
         match fs::read(path) {
             Ok(data) => {
-                serde_json::from_slice(&data).context("Il profilo Windows contiene dati non validi")
+                let mut settings: Self = serde_json::from_slice(&data)
+                    .context("Il profilo Windows contiene dati non validi")?;
+                if settings.add_default_bindings() {
+                    // A read-only profile can still use the defaults for this session.
+                    let _ = settings.save(path);
+                }
+                Ok(settings)
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(error).context("Lettura del profilo Windows"),
@@ -195,6 +234,15 @@ impl Settings {
     }
 }
 
+fn shortcut_binding(control: Control, trigger: Trigger, app: &str, shortcut: &str) -> Binding {
+    Binding {
+        control,
+        trigger,
+        app: app.into(),
+        actions: vec![Action::Shortcut(shortcut.into())],
+    }
+}
+
 pub fn settings_path() -> Result<PathBuf> {
     let local = std::env::var_os("LOCALAPPDATA").context("Cartella AppData non disponibile")?;
     Ok(PathBuf::from(local).join("MX Control").join("windows.json"))
@@ -215,6 +263,76 @@ pub fn profile_name(value: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn defaults_use_the_side_wheel_in_browsers_and_keep_horizontal_scroll_elsewhere() {
+        let settings = Settings::default();
+        assert!(settings.enabled);
+        let wheel = Control::ThumbWheel;
+        for app in ["msedge.exe", "chrome.exe", "firefox.exe"] {
+            assert_eq!(
+                settings.binding(wheel, Trigger::Left, app).unwrap().actions,
+                [Action::Shortcut("Ctrl+PageUp".into())]
+            );
+            assert_eq!(
+                settings
+                    .binding(wheel, Trigger::Right, app)
+                    .unwrap()
+                    .actions,
+                [Action::Shortcut("Ctrl+PageDown".into())]
+            );
+        }
+        assert!(settings
+            .binding(wheel, Trigger::Right, "excel.exe")
+            .is_none());
+        assert!(settings
+            .binding(Control::Middle, Trigger::Click, "")
+            .is_none());
+        assert!(settings
+            .binding(Control::Back, Trigger::Click, "")
+            .is_none());
+    }
+
+    #[test]
+    fn upgrade_respects_custom_bindings_pause_and_removal_of_new_presets() {
+        let mut settings: Settings = serde_json::from_str(
+            r#"{
+            "enabled": false,
+            "reverse_wheel": true,
+            "bindings": [
+                {"control": "thumb_wheel", "trigger": "right", "app": "",
+                 "actions": [{"azione": "shortcut", "valore": "VolUp"}]},
+                {"control": "back", "trigger": "click", "app": "",
+                 "actions": [{"azione": "shortcut", "valore": "Alt+Tab"}]}
+            ]
+        }"#,
+        )
+        .unwrap();
+        assert!(settings.add_default_bindings());
+        assert!(!settings.enabled);
+        assert!(settings.reverse_wheel);
+        assert!(settings.exact(Control::Back, Trigger::Hold, "").is_none());
+        assert!(settings
+            .exact(Control::ThumbWheel, Trigger::Right, "chrome.exe")
+            .is_none());
+        assert_eq!(
+            settings
+                .binding(Control::ThumbWheel, Trigger::Right, "chrome.exe")
+                .unwrap()
+                .actions,
+            [Action::Shortcut("VolUp".into())]
+        );
+        assert!(settings
+            .exact(Control::Forward, Trigger::Hold, "")
+            .is_some());
+        settings
+            .bindings
+            .retain(|binding| binding.control != Control::Forward);
+        assert!(!settings.add_default_bindings());
+        assert!(settings
+            .exact(Control::Forward, Trigger::Hold, "")
+            .is_none());
+    }
 
     #[test]
     fn app_profile_overrides_only_its_assigned_trigger() {

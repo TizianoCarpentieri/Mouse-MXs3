@@ -66,17 +66,26 @@ Su questo Mac, la configurazione avanzata del mouse via Bluetooth richiede che m
 
 ## Sul PC Windows 11
 
-Apri [MX Control per Windows x64](dist/mx-control-windows-x64.exe), oppure [la build ARM64](dist/mx-control-windows-arm64.exe) su un PC Windows con processore ARM. Sono eseguibili portatili. Per usare tasti e macro, collega il mouse direttamente al PC via Bluetooth o con un Logi Bolt già abbinato.
+Apri [MX Control per Windows x64](dist/mx-control-windows-x64.exe), oppure [la build ARM64](dist/mx-control-windows-arm64.exe) su un PC Windows con processore ARM. Sono eseguibili portatili. Il doppio clic apre direttamente la finestra. Per usare tasti e macro, collega il mouse direttamente al PC via Bluetooth o con un Logi Bolt già abbinato.
 
 1. Per abbinare il PC via Bluetooth, seleziona un canale libero con Easy-Switch. Tienilo premuto per tre secondi e scegli **MX Master 3S** nelle impostazioni Bluetooth. Conserva il canale del Mac per usare Flow. [Guida Logitech all’abbinamento](https://support.logi.com/hc/en-us/articles/5218056588311-Getting-Started-MX-Master-3S)
-2. In **Tasti e macro**, attiva le personalizzazioni. Il tasto sotto il pollice parte con **Win+Tab** al clic breve, **Win+D** con una pressione di almeno 0,45 secondi e il cambio di desktop con i gesti a sinistra e a destra. Per fare un gesto, tieni il tasto premuto, muovi il mouse e rilascia.
+2. In **Tasti e macro** puoi vedere le assegnazioni iniziali o metterle in pausa. Per fare un gesto, tieni il tasto premuto, muovi il mouse e rilascia.
 3. Scegli un controllo e un’attivazione. Lascia **Tutte le app** per un’assegnazione generale, oppure scrivi il nome dell’eseguibile, per esempio `explorer.exe`. Le assegnazioni di quell’app prevalgono per le singole attivazioni. Aggiungi, riordina o sostituisci le azioni. **Prova** esegue la macro selezionata e ogni modifica viene salvata in `%LOCALAPPDATA%\MX Control\windows.json`.
+
+| Controllo | Assegnazioni iniziali Windows |
+| --- | --- |
+| Tasto sotto il pollice | Clic breve per la Visualizzazione attività, pressione di almeno 0,45 secondi per la scrivania, gesto a sinistra o destra per cambiare desktop |
+| Laterale Indietro | Pressione lunga per aprire Esplora file |
+| Laterale Avanti | Pressione lunga per aprire Cattura schermo |
+| Rotellina del pollice | Scheda precedente o successiva in Edge, Chrome e Firefox. Scorrimento orizzontale nelle altre app |
+
+L’aggiornamento aggiunge i preset per i laterali e la rotellina ai controlli senza assegnazioni personali, mantenendo lo stato di attivazione del profilo salvato.
 
 Le macro possono eseguire scorciatoie come `Ctrl+C` o `Mute`, aprire un’app, un file, una cartella o un sito, e attendere tra due azioni. Tasti laterali, clic centrale, tasto MagSpeed e rotellina sono configurabili secondo le capacità indicate nella finestra. Per i tasti personalizzati il clic viene deciso al rilascio, così la stessa pressione può distinguere clic, pressione lunga e gesto. I clic principali restano disponibili durante tutta la configurazione.
 
 Puoi minimizzare la finestra mentre usi le macro o togliere la spunta per ripristinare il comportamento del mouse. MX Control usa direttamente le notifiche HID++ dell’MX Master 3S. Durante l’uso delle macro, chiudi Logi Options+ se sta gestendo le assegnazioni dello stesso dispositivo. Windows può rifiutare le scorciatoie nelle finestre eseguite come amministratore. [SendInput e isolamento UIPI](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput)
 
-In **Mouse e rotelle** leggi batteria, DPI, modalità MagSpeed e canali Easy-Switch, scegli una risoluzione supportata e regola la soglia SmartShift. **Flow da Mac** ospita il collegamento via rete. I comandi da terminale restano disponibili, per esempio `.\mx-control-windows-x64.exe status`. Con più interfacce puoi aprire la finestra passando `--endpoint` e, per Bolt, `--bolt-device` secondo i valori indicati da `list`.
+In **Mouse e rotelle** leggi batteria, DPI, modalità MagSpeed e canali Easy-Switch, scegli una risoluzione supportata e regola la soglia SmartShift. **Flow da Mac** ospita il collegamento via rete. I comandi da terminale restano disponibili, per esempio `.\mx-control-windows-x64.exe status | Out-Host`. Con più interfacce puoi aprire la finestra passando `--endpoint` e, per Bolt, `--bolt-device` secondo i valori indicati da `list`.
 
 ## Comandi HID++
 

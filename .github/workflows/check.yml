@@ -32,7 +32,9 @@ jobs:
       - run: cargo build --locked --release
       - if: runner.os == 'Windows'
         run: |
-          .\target\release\mx-control.exe flow join --help
+          $help = .\target\release\mx-control.exe flow join --help | Out-String
+          if ($LASTEXITCODE -ne 0 -or $help -notmatch 'Usage:') { throw 'Guida CLI non disponibile' }
+          Write-Host $help
           Copy-Item .\target\release\mx-control.exe "dist/${{ matrix.package }}"
       - if: runner.os == 'macOS'
         run: |

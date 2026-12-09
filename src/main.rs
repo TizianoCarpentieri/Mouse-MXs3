@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+
 mod flow;
 mod hidpp;
 #[cfg(target_os = "macos")]
@@ -104,17 +106,21 @@ static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 static SIGNAL_HANDLER: OnceLock<Result<(), ctrlc::Error>> = OnceLock::new();
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).is_some() {
+        windows::attach_parent_console();
+    }
     let cli = Cli::parse();
-    let result = if cli.command.is_none() && cfg!(windows) {
-        #[cfg(windows)]
-        {
-            windows::show(cli.endpoint, cli.bolt_device)
-        }
-        #[cfg(not(windows))]
-        {
-            unreachable!()
-        }
-    } else if cli.command.is_none() && io::stdin().is_terminal() {
+    #[cfg(windows)]
+    if cli.command.is_none() {
+        return if windows::show(cli.endpoint, cli.bolt_device).is_ok() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+
+    let result = if cli.command.is_none() && io::stdin().is_terminal() {
         interactive(&cli)
     } else if let Some(command) = &cli.command {
         execute(&cli, command)

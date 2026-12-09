@@ -9,7 +9,11 @@ use ui::{Events, UiEvent};
 use std::mem::size_of;
 
 use anyhow::{ensure, Result};
-use windows_sys::Win32::Foundation::POINT;
+use windows_sys::Win32::Foundation::{INVALID_HANDLE_VALUE, POINT};
+use windows_sys::Win32::System::Console::{
+    AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE,
+    STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+};
 use windows_sys::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_SYSTEM_AWARE,
 };
@@ -22,6 +26,19 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::flow::{Button, Side};
+
+pub fn attach_parent_console() {
+    // When launched with a command, keep any input and output redirects.
+    let handles = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+        .map(|kind| (kind, unsafe { GetStdHandle(kind) }));
+    if unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } != 0 {
+        for (kind, handle) in handles {
+            if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
+                unsafe { SetStdHandle(kind, handle) };
+            }
+        }
+    }
+}
 
 pub struct RemoteMouse {
     entry: Option<Side>,

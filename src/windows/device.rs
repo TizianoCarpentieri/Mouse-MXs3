@@ -650,11 +650,8 @@ mod tests {
     #[ignore = "richiede un MX Master 3S collegato senza un'altra istanza di MX Control"]
     fn temporarily_diverts_and_restores_the_connected_mouse() -> Result<()> {
         let mut device = Connected::open(None, None)?;
-        let mut settings = Settings {
-            enabled: true,
-            reverse_wheel: true,
-            ..Settings::default()
-        };
+        let mut settings = Settings::default();
+        settings.reverse_wheel = true;
         for control in [
             Control::Back,
             Control::Forward,
