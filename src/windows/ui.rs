@@ -1,15 +1,16 @@
-use std::mem::zeroed;
+use std::mem::{size_of, zeroed};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use anyhow::{ensure, Context, Result};
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT,
-    WPARAM,
+    POINT, WPARAM,
 };
 use windows_sys::Win32::Graphics::Gdi::{
     GetStockObject, UpdateWindow, COLOR_WINDOW, DEFAULT_GUI_FONT,
@@ -20,17 +21,27 @@ use windows_sys::Win32::System::SystemServices::SS_NOPREFIX;
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use windows_sys::Win32::UI::Shell::{
+    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NOTIFYICONDATAW,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use super::actions::{self, ACTION_KINDS};
+use super::autostart;
 use super::chords::{Chords, Service};
 use super::device::{self, Command, Job, Snapshot};
+use super::icon::Icon;
 use super::profiles::{profile_name, settings_path, Action, Binding, Control, Settings, Trigger};
 use super::{set_dpi_awareness, wide};
 use crate::flow;
 use crate::mouse::{Host, WheelMode};
 
 const EVENT: u32 = WM_APP + 1;
+const TRAY: u32 = WM_APP + 2;
+const WINDOW_CLASS: &str = "MXControlWindow";
+const SHOW_WINDOW_MESSAGE: &str = "MXControl.ShowWindow";
+const TRAY_ICON_ID: u32 = 1;
 const EDITOR: usize = 1;
 const HARDWARE: usize = 2;
 const FLOW: usize = 3;
@@ -55,8 +66,13 @@ const SMART: usize = 34;
 const SWITCH: usize = 35;
 const CHORDS: usize = 36;
 const MODE_SWITCH: usize = 37;
+const AUTOSTART: usize = 38;
 const CONNECT: usize = 40;
 const DISCONNECT: usize = 41;
+const MENU_OPEN: usize = 100;
+const MENU_TOGGLE_ENABLED: usize = 101;
+const MENU_AUTOSTART: usize = 102;
+const MENU_EXIT: usize = 103;
 
 pub enum UiEvent {
     Capture(String),
@@ -85,20 +101,124 @@ impl Events {
 struct Instance(HANDLE);
 
 impl Instance {
-    fn acquire() -> Result<Self> {
+    fn acquire(background: bool, show_message: u32) -> Result<Option<Self>> {
         let name = wide("Local\\MXControl.Desktop");
         let handle = unsafe { CreateMutexW(null(), 0, name.as_ptr()) };
         ensure!(!handle.is_null(), "Impossibile avviare MX Control.");
         let existing = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
         let instance = Self(handle);
+        if !existing {
+            return Ok(Some(instance));
+        }
+        if background {
+            return Ok(None);
+        }
+        if notify_existing_instance(show_message) {
+            return Ok(None);
+        }
         ensure!(!existing, "MX Control è già aperto in questa sessione.");
-        Ok(instance)
+        Ok(Some(instance))
     }
 }
 
 impl Drop for Instance {
     fn drop(&mut self) {
         unsafe { CloseHandle(self.0) };
+    }
+}
+
+fn notify_existing_instance(show_message: u32) -> bool {
+    let class = wide(WINDOW_CLASS);
+    for attempt in 0..10 {
+        let existing = unsafe { FindWindowW(class.as_ptr(), null()) };
+        if !existing.is_null() {
+            let mut pid = 0u32;
+            unsafe { GetWindowThreadProcessId(existing, &mut pid) };
+            if pid != 0 {
+                unsafe { AllowSetForegroundWindow(pid) };
+            }
+            if show_message != 0 {
+                unsafe { PostMessageW(existing, show_message, 0, 0) };
+            }
+            return true;
+        }
+        if attempt < 9 {
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+    false
+}
+
+struct Tray {
+    window: HWND,
+    icon: Option<Icon>,
+    added: bool,
+}
+
+impl Tray {
+    fn new(window: HWND, icon: Option<Icon>) -> Self {
+        Self {
+            window,
+            icon,
+            added: false,
+        }
+    }
+
+    fn data(&self, flags: u32, tooltip: Option<&str>) -> NOTIFYICONDATAW {
+        let mut data: NOTIFYICONDATAW = unsafe { zeroed() };
+        data.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
+        data.hWnd = self.window;
+        data.uID = TRAY_ICON_ID;
+        data.uFlags = flags;
+        data.uCallbackMessage = TRAY;
+        if let Some(icon) = &self.icon {
+            data.hIcon = icon.handle();
+        }
+        if let Some(text) = tooltip {
+            let encoded: Vec<u16> = text.encode_utf16().take(data.szTip.len() - 1).collect();
+            data.szTip[..encoded.len()].copy_from_slice(&encoded);
+            data.szTip[encoded.len()] = 0;
+        }
+        data
+    }
+
+    fn add(&mut self, tooltip: &str) -> Result<()> {
+        let flags = NIF_MESSAGE | NIF_TIP | if self.icon.is_some() { NIF_ICON } else { 0 };
+        let data = self.data(flags, Some(tooltip));
+        ensure!(
+            unsafe { Shell_NotifyIconW(NIM_ADD, &data) } != 0,
+            "Impossibile creare l’icona di MX Control nell’area di notifica."
+        );
+        self.added = true;
+        Ok(())
+    }
+
+    fn update_tip(&self, tooltip: &str) {
+        if !self.added {
+            return;
+        }
+        let data = self.data(NIF_TIP, Some(tooltip));
+        unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+    }
+
+    fn restore(&mut self, tooltip: &str) {
+        self.added = false;
+        let _ = self.add(tooltip);
+    }
+
+    fn remove(&mut self) {
+        if !self.added {
+            return;
+        }
+        let data = self.data(0, None);
+        unsafe { Shell_NotifyIconW(NIM_DELETE, &data) };
+        self.added = false;
+    }
+}
+
+impl Drop for Tray {
+    fn drop(&mut self) {
+        self.remove();
     }
 }
 
@@ -127,6 +247,7 @@ struct Hardware {
     switch: HWND,
     chords: HWND,
     mode_switch: HWND,
+    autostart: HWND,
     entries: Vec<Host>,
 }
 
@@ -142,6 +263,7 @@ struct Flow {
 }
 
 struct Ui {
+    window: HWND,
     settings: Settings,
     path: PathBuf,
     editor: Editor,
@@ -153,12 +275,18 @@ struct Ui {
     receiver: Receiver<UiEvent>,
     device: Sender<Command>,
     jobs: SyncSender<Job>,
+    tray: Tray,
+    _large_icon: Option<Icon>,
+    _small_icon: Option<Icon>,
+    show_message: u32,
+    taskbar_created: u32,
+    exiting: bool,
 }
 
-pub fn show(endpoint: Option<usize>, slot: Option<u8>) -> Result<()> {
+pub fn show(endpoint: Option<usize>, slot: Option<u8>, background: bool) -> Result<()> {
     // Device selectors can be passed when opening the GUI from a terminal.
     unsafe { FreeConsole() };
-    if let Err(error) = run(endpoint, slot) {
+    if let Err(error) = run(endpoint, slot, background) {
         unsafe {
             MessageBoxW(
                 null_mut(),
@@ -172,18 +300,26 @@ pub fn show(endpoint: Option<usize>, slot: Option<u8>) -> Result<()> {
     Ok(())
 }
 
-fn run(endpoint: Option<usize>, slot: Option<u8>) -> Result<()> {
-    let _instance = Instance::acquire()?;
+fn run(endpoint: Option<usize>, slot: Option<u8>, background: bool) -> Result<()> {
+    let show_message = unsafe { RegisterWindowMessageW(wide(SHOW_WINDOW_MESSAGE).as_ptr()) };
+    let taskbar_created = unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) };
+    let Some(_instance) = Instance::acquire(background, show_message)? else {
+        return Ok(());
+    };
     let path = settings_path()?;
     let settings = Settings::load(&path)?;
     set_dpi_awareness();
     let module = unsafe { GetModuleHandleW(null()) };
     ensure!(!module.is_null(), "Modulo Windows non disponibile");
-    let name = wide("MXControlWindow");
+    let large_icon = Icon::large(module);
+    let small_icon = Icon::small(module);
+    let tray_icon = Icon::small(module);
+    let name = wide(WINDOW_CLASS);
     let class = WNDCLASSW {
         lpfnWndProc: Some(window_proc),
         hInstance: module,
         lpszClassName: name.as_ptr(),
+        hIcon: large_icon.as_ref().map_or(null_mut(), Icon::handle),
         hCursor: unsafe { LoadCursorW(null_mut(), IDC_ARROW) },
         hbrBackground: (COLOR_WINDOW + 1) as _,
         ..unsafe { zeroed() }
@@ -196,6 +332,7 @@ fn run(endpoint: Option<usize>, slot: Option<u8>) -> Result<()> {
     let (device, commands) = mpsc::channel();
     let (jobs, work) = mpsc::sync_channel::<Job>(1);
     let mut ui = Box::new(Ui {
+        window: null_mut(),
         settings,
         path,
         editor: Editor::default(),
@@ -207,6 +344,12 @@ fn run(endpoint: Option<usize>, slot: Option<u8>) -> Result<()> {
         receiver,
         device,
         jobs,
+        tray: Tray::new(null_mut(), tray_icon),
+        _large_icon: large_icon,
+        _small_icon: small_icon,
+        show_message,
+        taskbar_created,
+        exiting: false,
     });
     let scale = unsafe { GetDpiForSystem() }.max(96) as i32;
     let window = unsafe {
@@ -229,8 +372,40 @@ fn run(endpoint: Option<usize>, slot: Option<u8>) -> Result<()> {
         !window.is_null(),
         "Impossibile aprire la finestra MX Control"
     );
+    ui.window = window;
     ui.events.window = window as usize;
+    ui.tray.window = window;
+    if let Some(icon) = &ui._large_icon {
+        unsafe {
+            SendMessageW(
+                window,
+                WM_SETICON,
+                ICON_BIG as usize,
+                icon.handle() as LPARAM,
+            )
+        };
+    }
+    if let Some(icon) = &ui._small_icon {
+        unsafe {
+            SendMessageW(
+                window,
+                WM_SETICON,
+                ICON_SMALL as usize,
+                icon.handle() as LPARAM,
+            )
+        };
+    }
     ui.create(window, module, scale);
+    if let Err(error) = autostart::sync(ui.settings.launch_at_login) {
+        label(ui.hardware.status, &format!("{error:#}"));
+    }
+    let tray_ready = match ui.tray.add(ui.tooltip()) {
+        Ok(()) => true,
+        Err(error) => {
+            label(ui.editor.status, &format!("{error:#}"));
+            false
+        }
+    };
     let events = ui.events.clone();
     let current = ui.settings.clone();
     let job_sender = ui.jobs.clone();
@@ -269,9 +444,8 @@ fn run(endpoint: Option<usize>, slot: Option<u8>) -> Result<()> {
             }
         }
     });
-    unsafe {
-        ShowWindow(window, SW_SHOWNORMAL);
-        UpdateWindow(window);
+    if !tray_ready {
+        ui.show_window();
     }
     let mut message = MSG::default();
     let result = loop {
@@ -286,6 +460,7 @@ fn run(endpoint: Option<usize>, slot: Option<u8>) -> Result<()> {
             }
         }
     };
+    ui.tray.remove();
     stop.store(true, Ordering::Relaxed);
     let _ = ui.device.send(Command::Stop);
     ui.flow.stop.store(true, Ordering::Relaxed);
@@ -324,9 +499,58 @@ impl Ui {
         check(self.editor.reverse, self.settings.reverse_wheel);
         check(self.hardware.chords, self.settings.chords);
         check(self.hardware.mode_switch, self.settings.mode_switch);
+        check(self.hardware.autostart, self.settings.launch_at_login);
         self.editor.profiles(&self.settings, "");
         self.editor.select_control();
         self.editor.load(&self.settings, None);
+    }
+
+    fn tooltip(&self) -> &'static str {
+        if self.settings.enabled {
+            "MX Control · Macro attive"
+        } else {
+            "MX Control · Macro in pausa"
+        }
+    }
+
+    fn show_window(&self) {
+        unsafe {
+            if IsIconic(self.window) != 0 {
+                ShowWindow(self.window, SW_RESTORE);
+            } else {
+                ShowWindow(self.window, SW_SHOWNORMAL);
+            }
+            UpdateWindow(self.window);
+            SetForegroundWindow(self.window);
+        }
+    }
+
+    fn set_enabled(&mut self, enabled: bool) -> Result<()> {
+        let mut next = self.settings.clone();
+        next.enabled = enabled;
+        if let Err(error) = self.save(next) {
+            check(self.editor.enabled, self.settings.enabled);
+            return Err(error);
+        }
+        check(self.editor.enabled, self.settings.enabled);
+        self.tray.update_tip(self.tooltip());
+        Ok(())
+    }
+
+    fn set_launch_at_login(&mut self, enabled: bool) -> Result<()> {
+        if let Err(error) = autostart::sync(enabled) {
+            check(self.hardware.autostart, self.settings.launch_at_login);
+            return Err(error);
+        }
+        let mut next = self.settings.clone();
+        next.launch_at_login = enabled;
+        if let Err(error) = self.save(next) {
+            let _ = autostart::sync(self.settings.launch_at_login);
+            check(self.hardware.autostart, self.settings.launch_at_login);
+            return Err(error);
+        }
+        check(self.hardware.autostart, self.settings.launch_at_login);
+        Ok(())
     }
 
     fn page(&self, page: usize) {
@@ -364,6 +588,10 @@ impl Ui {
                     check(self.hardware.mode_switch, self.settings.mode_switch);
                     return Err(error);
                 }
+                self.tray.update_tip(self.tooltip());
+            }
+            (AUTOSTART, BN_CLICKED) => {
+                self.set_launch_at_login(checked(self.hardware.autostart))?;
             }
             (DEVICE_CONTROL, CBN_SELCHANGE) => {
                 self.editor.select_control();
@@ -660,29 +888,34 @@ impl Editor {
 
 impl Hardware {
     fn create(mut f: Form<'_>) -> Self {
-        f.button("Aggiorna stato", REFRESH, [20, 64, 144, 30]);
-        let status = f.text("Ricerca del mouse Bluetooth o Bolt…", [20, 107, 575, 105]);
-        f.text("Risoluzione hardware", [20, 227, 236, 19]);
-        let dpi = f.combo(0, true, [20, 252, 144, 284]);
-        f.button("Imposta DPI", SET_DPI, [175, 250, 124, 29]);
-        f.text("Rotella MagSpeed", [20, 303, 200, 19]);
-        f.button("Scatti", RATCHET, [20, 328, 104, 29]);
-        f.button("Libera", FREE, [134, 328, 104, 29]);
-        f.button("SmartShift", SMART, [248, 328, 104, 29]);
-        let threshold = f.edit("20", ES_NUMBER as u32, [365, 329, 49, 26]);
-        f.text("Soglia 1–49", [425, 334, 115, 18]);
-        f.text("Canali Easy-Switch", [20, 392, 285, 19]);
-        let hosts = f.combo(0, false, [20, 416, 394, 160]);
-        let switch = f.button("Cambia canale", SWITCH, [425, 414, 170, 29]);
+        f.button("Aggiorna stato", REFRESH, [20, 62, 144, 29]);
+        let status = f.text("Ricerca del mouse Bluetooth o Bolt…", [20, 102, 575, 92]);
+        f.text("Risoluzione hardware", [20, 206, 236, 19]);
+        let dpi = f.combo(0, true, [20, 230, 144, 284]);
+        f.button("Imposta DPI", SET_DPI, [175, 228, 124, 29]);
+        f.text("Rotella MagSpeed", [20, 276, 200, 19]);
+        f.button("Scatti", RATCHET, [20, 300, 104, 29]);
+        f.button("Libera", FREE, [134, 300, 104, 29]);
+        f.button("SmartShift", SMART, [248, 300, 104, 29]);
+        let threshold = f.edit("20", ES_NUMBER as u32, [365, 301, 49, 26]);
+        f.text("Soglia 1–49", [425, 306, 115, 18]);
+        f.text("Canali Easy-Switch", [20, 355, 285, 19]);
+        let hosts = f.combo(0, false, [20, 379, 394, 160]);
+        let switch = f.button("Cambia canale", SWITCH, [425, 377, 170, 29]);
         let chords = f.checkbox(
             "Accordi con la rotella principale",
             CHORDS,
-            [20, 467, 325, 24],
+            [20, 428, 325, 24],
         );
         let mode_switch = f.checkbox(
             "MagSpeed premuto a lungo per passare al Mac (canale 1)",
             MODE_SWITCH,
-            [20, 499, 575, 24],
+            [20, 460, 575, 24],
+        );
+        let autostart = f.checkbox(
+            "Avvia automaticamente all’accesso di Windows",
+            AUTOSTART,
+            [20, 492, 575, 24],
         );
         unsafe { EnableWindow(switch, 0) };
         Self {
@@ -693,6 +926,7 @@ impl Hardware {
             switch,
             chords,
             mode_switch,
+            autostart,
             entries: Vec::new(),
         }
     }
@@ -894,6 +1128,48 @@ impl Form<'_> {
     }
 }
 
+unsafe fn show_tray_popup(window: HWND, enabled: bool, autostart_enabled: bool) -> usize {
+    let menu = CreatePopupMenu();
+    if menu.is_null() {
+        return 0;
+    }
+    let open = wide("Apri MX Control");
+    let toggle = wide(if enabled {
+        "Metti in pausa le macro"
+    } else {
+        "Riattiva le macro"
+    });
+    let login = wide("Avvia all’accesso");
+    let exit = wide("Esci");
+    AppendMenuW(menu, MF_STRING, MENU_OPEN, open.as_ptr());
+    SetMenuDefaultItem(menu, MENU_OPEN as u32, 0);
+    AppendMenuW(menu, MF_STRING, MENU_TOGGLE_ENABLED, toggle.as_ptr());
+    let login_flags = MF_STRING
+        | if autostart_enabled {
+            MF_CHECKED
+        } else {
+            MF_UNCHECKED
+        };
+    AppendMenuW(menu, login_flags, MENU_AUTOSTART, login.as_ptr());
+    AppendMenuW(menu, MF_SEPARATOR, 0, null());
+    AppendMenuW(menu, MF_STRING, MENU_EXIT, exit.as_ptr());
+    let mut point = POINT::default();
+    GetCursorPos(&mut point);
+    SetForegroundWindow(window);
+    let chosen = TrackPopupMenu(
+        menu,
+        TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD,
+        point.x,
+        point.y,
+        0,
+        window,
+        null(),
+    ) as usize;
+    PostMessageW(window, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+    chosen
+}
+
 unsafe extern "system" fn window_proc(
     window: HWND,
     message: u32,
@@ -903,6 +1179,82 @@ unsafe extern "system" fn window_proc(
     if message == WM_NCCREATE {
         let create = &*(lparam as *const CREATESTRUCTW);
         SetWindowLongPtrW(window, GWLP_USERDATA, create.lpCreateParams as isize);
+    }
+    let state = GetWindowLongPtrW(window, GWLP_USERDATA) as *mut Ui;
+    if message == TRAY {
+        let event = (lparam & 0xffff) as u32;
+        if matches!(event, WM_LBUTTONUP | WM_LBUTTONDBLCLK) {
+            if let Some(ui) = state.as_ref() {
+                ui.show_window();
+            }
+            return 0;
+        }
+        if matches!(event, WM_RBUTTONUP | WM_CONTEXTMENU) {
+            let menu_state = state
+                .as_ref()
+                .map(|ui| (ui.settings.enabled, ui.settings.launch_at_login));
+            if let Some((enabled, autostart_enabled)) = menu_state {
+                // Release the Ui reference before TrackPopupMenu enters a nested message loop.
+                let chosen = show_tray_popup(window, enabled, autostart_enabled);
+                let mut should_destroy = false;
+                if let Some(ui) = (GetWindowLongPtrW(window, GWLP_USERDATA) as *mut Ui).as_mut() {
+                    match chosen {
+                        MENU_OPEN => ui.show_window(),
+                        MENU_TOGGLE_ENABLED => {
+                            if let Err(error) = ui.set_enabled(!ui.settings.enabled) {
+                                label(ui.editor.status, &format!("{error:#}"));
+                            }
+                        }
+                        MENU_AUTOSTART => {
+                            if let Err(error) = ui.set_launch_at_login(!ui.settings.launch_at_login)
+                            {
+                                label(ui.hardware.status, &format!("{error:#}"));
+                                ui.show_window();
+                                ui.page(HARDWARE);
+                            }
+                        }
+                        MENU_EXIT => {
+                            ui.exiting = true;
+                            ui.tray.remove();
+                            should_destroy = true;
+                        }
+                        _ => {}
+                    }
+                }
+                if should_destroy {
+                    DestroyWindow(window);
+                }
+            }
+            return 0;
+        }
+    }
+    if message == WM_CLOSE {
+        let hide_only = state
+            .as_ref()
+            .is_some_and(|ui| !ui.exiting && ui.tray.added);
+        if hide_only {
+            ShowWindow(window, SW_HIDE);
+            return 0;
+        }
+    }
+    if message == WM_ENDSESSION && wparam != 0 {
+        if let Some(ui) = state.as_mut() {
+            ui.exiting = true;
+            ui.tray.remove();
+        }
+        DestroyWindow(window);
+        return 0;
+    }
+    if let Some(ui) = state.as_mut() {
+        if ui.show_message != 0 && message == ui.show_message {
+            ui.show_window();
+            return 0;
+        }
+        if ui.taskbar_created != 0 && message == ui.taskbar_created {
+            let tip = ui.tooltip();
+            ui.tray.restore(tip);
+            return 0;
+        }
     }
     let notify = (wparam >> 16) as u32;
     let id = wparam & 0xffff;
@@ -919,6 +1271,7 @@ unsafe extern "system" fn window_proc(
             | REVERSE
             | CHORDS
             | MODE_SWITCH
+            | AUTOSTART
             | ADD..=TEST
             | REFRESH..=SWITCH
             | CONNECT
@@ -926,11 +1279,10 @@ unsafe extern "system" fn window_proc(
             _ => false,
         };
     if command || message == EVENT {
-        let state = GetWindowLongPtrW(window, GWLP_USERDATA) as *mut Ui;
         if let Some(ui) = state.as_mut() {
             if command {
                 if let Err(error) = ui.command(id, notify) {
-                    let target = if (REFRESH..=MODE_SWITCH).contains(&id) {
+                    let target = if (REFRESH..=AUTOSTART).contains(&id) {
                         ui.hardware.status
                     } else {
                         ui.editor.status
@@ -944,6 +1296,9 @@ unsafe extern "system" fn window_proc(
         }
     }
     if message == WM_DESTROY {
+        if let Some(ui) = state.as_mut() {
+            ui.tray.remove();
+        }
         SetWindowLongPtrW(window, GWLP_USERDATA, 0);
         PostQuitMessage(0);
         return 0;

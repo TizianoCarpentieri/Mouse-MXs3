@@ -132,6 +132,8 @@ pub struct Settings {
     pub chords: bool,
     #[serde(default = "on_by_default")]
     pub mode_switch: bool,
+    #[serde(default = "on_by_default")]
+    pub launch_at_login: bool,
     pub bindings: Vec<Binding>,
     #[serde(default)]
     defaults_revision: u8,
@@ -161,6 +163,7 @@ impl Default for Settings {
             reverse_wheel: false,
             chords: true,
             mode_switch: true,
+            launch_at_login: true,
             bindings,
             defaults_revision: 0,
         };
@@ -321,6 +324,7 @@ mod tests {
         assert!(settings.add_default_bindings());
         assert!(!settings.enabled);
         assert!(settings.reverse_wheel);
+        assert!(settings.launch_at_login);
         assert!(settings.exact(Control::Back, Trigger::Hold, "").is_none());
         assert!(settings
             .exact(Control::ThumbWheel, Trigger::Right, "chrome.exe")
@@ -379,5 +383,20 @@ mod tests {
             .unwrap()
             .app
             .is_empty());
+    }
+
+    #[test]
+    fn launch_at_login_defaults_on_and_preserves_manual_disable() {
+        assert!(Settings::default().launch_at_login);
+        let disabled: Settings = serde_json::from_str(
+            r#"{
+            "enabled": true,
+            "reverse_wheel": false,
+            "launch_at_login": false,
+            "bindings": []
+        }"#,
+        )
+        .unwrap();
+        assert!(!disabled.launch_at_login);
     }
 }

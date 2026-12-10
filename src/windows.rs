@@ -1,6 +1,8 @@
 mod actions;
+mod autostart;
 mod chords;
 mod device;
+mod icon;
 mod profiles;
 mod ui;
 

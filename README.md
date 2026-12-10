@@ -38,7 +38,7 @@ Abbina il **Mac al canale 1** e **Windows al canale 2**. Tieni premuto per almen
 
 ## App Mac
 
-Estrai il pacchetto [macOS Intel](dist/MX-Control-macOS-Intel.zip) o [macOS Apple Silicon](dist/MX-Control-macOS-AppleSilicon.zip), sposta **MX Control.app** in `~/Applications` e aprila con un doppio clic nel Finder. Per raggiungere la cartella Applicazioni del tuo account usa **Vai → Vai alla cartella** e digita `~/Applications`. Il bundle include il componente HID++ e parte con l’account corrente, senza Terminale o credenziali di amministratore. Richiede Monterey o successivo.
+Estrai il pacchetto [macOS Intel](dist/MX-Control-macOS-Intel.zip) o [macOS Apple Silicon](dist/MX-Control-macOS-AppleSilicon.zip), sposta **MX Control.app** in `~/Applications` e aprila con un doppio clic nel Finder. Per raggiungere la cartella Applicazioni del tuo account usa **Vai → Vai alla cartella** e digita `~/Applications`. Il bundle include il componente HID++ e parte con l’account corrente, senza Terminale o credenziali di amministratore. Richiede Monterey o successivo. All’avvio l’app resta in background nella sola barra dei menu in alto (senza icona nel Dock e senza aprire finestre): fai clic sull’icona del mouse nella barra dei menu e scegli **Apri MX Control** (oppure riapri l’app dal Finder) per aprire la configurazione.
 
 In **Tasti e macro** scegli a sinistra il tasto da modificare. A destra seleziona **Clic breve**, **Pressione lunga**, oppure una delle quattro direzioni. Quindi apri il menu dell’azione già presente o premi **Aggiungi azione**. **Prova** esegue le azioni della scheda selezionata e ogni modifica si salva da sola.
 
@@ -63,7 +63,7 @@ Con **+** puoi aggiungere un’altra assegnazione e limitarla a una singola app.
 
 Il clic originale arriva anche all’app in uso. Se interferisce con una macro, seleziona un modificatore. Mentre l’MX Master 3S è collegato, un altro mouse con gli stessi numeri dei tasti può attivare quelle macro. Le macro assegnano azioni ai gesti del mouse. Pinch e rotazione multitouch rimangono gesti del trackpad. [Monitoraggio eventi AppKit](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/EventOverview/MonitoringEvents/MonitoringEvents.html)
 
-In **Puntatore e scroll** puoi regolare le velocità del mouse Bluetooth per la sessione corrente. Se chiudi la finestra, puoi riaprirla, sospendere le macro o uscire dall’icona del mouse nella barra dei menu.
+In **Puntatore e scroll** puoi regolare le velocità del mouse Bluetooth per la sessione corrente e gestire **Avvia automaticamente all’accesso**, attivo dal primo avvio tramite `~/Library/LaunchAgents/local.mxcontrol.mac.plist` (solo per l’account corrente, senza credenziali di amministratore e compatibile con Monterey e successivi). Se chiudi la finestra, MX Control rimane attivo in background nella barra dei menu; dall’icona in alto puoi riaprire la finestra, mettere in pausa le macro, attivare o disattivare l’avvio automatico oppure scegliere **Esci** per chiudere del tutto l’app.
 
 ## Terminale su Mac
 
@@ -89,7 +89,7 @@ Su questo Mac, la configurazione avanzata del mouse via Bluetooth richiede che m
 
 ## Sul PC Windows 11
 
-Apri [MX Control per Windows x64](dist/mx-control-windows-x64.exe), oppure [la build ARM64](dist/mx-control-windows-arm64.exe) su un PC Windows con processore ARM. Sono eseguibili portatili. Il doppio clic apre direttamente la finestra. Per usare tasti e macro, collega il mouse direttamente al PC via Bluetooth o con un Logi Bolt già abbinato.
+Apri [MX Control per Windows x64](dist/mx-control-windows-x64.exe), oppure [la build ARM64](dist/mx-control-windows-arm64.exe) su un PC Windows con processore ARM. Sono eseguibili portatili senza installazione né privilegi di amministratore. All’avvio l’app rimane silenziosamente in background nell’area di notifica (vicino all’orologio, tra le icone nascoste), senza aprire la finestra principale né comparire nella barra delle applicazioni. Per aprire la configurazione fai clic sull’icona di MX Control nell’area di notifica (oppure avvia di nuovo l’eseguibile per portare in primo piano la finestra dell’istanza già attiva). Per usare tasti e macro, collega il mouse direttamente al PC via Bluetooth o con un Logi Bolt già abbinato.
 
 1. Per abbinare il PC via Bluetooth, seleziona un canale libero con Easy-Switch. Tienilo premuto per tre secondi e scegli **MX Master 3S** nelle impostazioni Bluetooth. Conserva il canale del Mac per usare Flow. [Guida Logitech all’abbinamento](https://support.logi.com/hc/en-us/articles/5218056588311-Getting-Started-MX-Master-3S)
 2. In **Tasti e macro** puoi vedere le assegnazioni iniziali o metterle in pausa. Per fare un gesto, tieni il tasto premuto, muovi il mouse e rilascia.
@@ -106,9 +106,9 @@ L’aggiornamento aggiunge i preset per i laterali e la rotellina ai controlli s
 
 Le macro possono eseguire scorciatoie come `Ctrl+C` o `Mute`, aprire un’app, un file, una cartella o un sito, e attendere tra due azioni. Tasti laterali, clic centrale, tasto MagSpeed e rotellina sono configurabili secondo le capacità indicate nella finestra. Per i tasti personalizzati il clic viene deciso al rilascio, così la stessa pressione può distinguere clic, pressione lunga e gesto. I clic principali restano disponibili durante tutta la configurazione.
 
-Puoi minimizzare la finestra mentre usi le macro o togliere la spunta per ripristinare il comportamento del mouse. MX Control usa direttamente le notifiche HID++ dell’MX Master 3S. Durante l’uso delle macro, chiudi Logi Options+ se sta gestendo le assegnazioni dello stesso dispositivo. Windows può rifiutare le scorciatoie nelle finestre eseguite come amministratore. [SendInput e isolamento UIPI](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput)
+Chiudendo la finestra (X), MX Control si nasconde e continua a funzionare in background nell’area di notifica; per uscire del tutto fai clic con il tasto destro sull’icona nell’area di notifica e scegli **Esci**. Dal menu dell’icona puoi anche mettere in pausa le macro o attivare e disattivare **Avvia all’accesso**. MX Control usa direttamente le notifiche HID++ dell’MX Master 3S. Durante l’uso delle macro, chiudi Logi Options+ se sta gestendo le assegnazioni dello stesso dispositivo. Windows può rifiutare le scorciatoie nelle finestre eseguite come amministratore. [SendInput e isolamento UIPI](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput)
 
-In **Mouse e rotelle** leggi batteria, DPI, modalità MagSpeed e canali Easy-Switch, scegli una risoluzione supportata e regola la soglia SmartShift. **Flow da Mac** ospita il collegamento via rete. I comandi da terminale restano disponibili, per esempio `.\mx-control-windows-x64.exe status | Out-Host`. Con più interfacce puoi aprire la finestra passando `--endpoint` e, per Bolt, `--bolt-device` secondo i valori indicati da `list`.
+In **Mouse e rotelle** leggi batteria, DPI, modalità MagSpeed e canali Easy-Switch, scegli una risoluzione supportata, regoli la soglia SmartShift e attivi o disattivi **Avvia automaticamente all’accesso di Windows**. L’opzione è attiva al primo avvio, salva la registrazione solo per l’utente corrente in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (senza privilegi di amministratore) e aggiorna automaticamente il percorso registrato se sposti l’eseguibile portatile in un’altra cartella e lo avvii dalla nuova posizione. **Flow da Mac** ospita il collegamento via rete. I comandi da terminale restano disponibili, per esempio `.\mx-control-windows-x64.exe status | Out-Host`. Con più interfacce puoi aprire la finestra passando `--endpoint` e, per Bolt, `--bolt-device` secondo i valori indicati da `list`.
 
 ## Comandi HID++
 

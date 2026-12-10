@@ -5,23 +5,48 @@ import UniformTypeIdentifiers
 @main
 @MainActor
 final class MXControlApp: NSObject, NSApplicationDelegate {
-    private let controls = MouseControls()
+    private static let showWindowNotification = Notification.Name("local.mxcontrol.mac.showWindow")
+
+    private var controls: MouseControls?
     private var window: NSWindow?
     private var statusItem: NSStatusItem?
     private var pauseItem: NSMenuItem?
+    private var launchAtLoginItem: NSMenuItem?
 
     static func main() {
         let application = NSApplication.shared
         let delegate = MXControlApp()
         application.delegate = delegate
-        application.setActivationPolicy(.regular)
+        application.setActivationPolicy(.accessory)
         withExtendedLifetime(delegate) { application.run() }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let myPID = ProcessInfo.processInfo.processIdentifier
+        let bundleID = Bundle.main.bundleIdentifier ?? LoginAgent.label
+        let existing = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+            .filter { $0.processIdentifier != myPID }
+        if !existing.isEmpty {
+            if !CommandLine.arguments.contains("--background") {
+                DistributedNotificationCenter.default().postNotificationName(
+                    Self.showWindowNotification,
+                    object: bundleID,
+                    userInfo: nil,
+                    deliverImmediately: true
+                )
+            }
+            NSApplication.shared.terminate(nil)
+            return
+        }
+
+        let controls = MouseControls()
+        self.controls = controls
+
         let mainMenu = NSMenu()
         let rootItem = NSMenuItem()
         let appMenu = NSMenu()
+        appMenu.addItem(NSMenuItem(title: "Chiudi finestra", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+        appMenu.addItem(.separator())
         appMenu.addItem(NSMenuItem(title: "Esci da MX Control", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         rootItem.submenu = appMenu
         mainMenu.addItem(rootItem)
@@ -41,12 +66,7 @@ final class MXControlApp: NSObject, NSApplicationDelegate {
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            if let icon = NSImage(systemSymbolName: "computermouse", accessibilityDescription: "MX Control") {
-                icon.isTemplate = true
-                button.image = icon
-            } else {
-                button.title = "MX"
-            }
+            button.image = MXIcon.menuBarImage()
             button.toolTip = "MX Control"
         }
         let menu = NSMenu()
@@ -56,15 +76,34 @@ final class MXControlApp: NSObject, NSApplicationDelegate {
         let pause = NSMenuItem(title: "", action: #selector(toggleMacros), keyEquivalent: "")
         pause.target = self
         menu.addItem(pause)
+        let launchAtLogin = NSMenuItem(title: "Avvia all’accesso", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
+        launchAtLogin.target = self
+        menu.addItem(launchAtLogin)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Esci", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""))
         item.menu = menu
         statusItem = item
         pauseItem = pause
+        launchAtLoginItem = launchAtLogin
         controls.onStateChange = { [weak self] in self?.updateStatusMenu() }
         updateStatusMenu()
+
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(handleReopenNotification(_:)),
+            name: Self.showWindowNotification,
+            object: bundleID,
+            suspensionBehavior: .deliverImmediately
+        )
+
+        if CommandLine.arguments.contains("--start-flow") {
+            controls.flow.start()
+            showWindow()
+        }
+    }
+
+    @objc private func handleReopenNotification(_ notification: Notification) {
         showWindow()
-        if CommandLine.arguments.contains("--start-flow") { controls.flow.start() }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -72,15 +111,34 @@ final class MXControlApp: NSObject, NSApplicationDelegate {
         return true
     }
 
-    func applicationWillTerminate(_ notification: Notification) { controls.stop() }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
 
-    @objc private func toggleMacros() { controls.settings.enabled.toggle() }
+    func applicationWillTerminate(_ notification: Notification) {
+        DistributedNotificationCenter.default().removeObserver(self)
+        controls?.stop()
+    }
+
+    @objc private func toggleMacros() { controls?.settings.enabled.toggle() }
+
+    @objc private func toggleLaunchAtLogin() {
+        guard let controls else { return }
+        let target = controls.settings.launchAtLogin == false
+        controls.setLaunchAtLogin(target)
+        if !controls.launchAtLoginStatus.isEmpty {
+            showWindow()
+        }
+    }
 
     private func updateStatusMenu() {
+        guard let controls else { return }
         pauseItem?.title = controls.settings.enabled ? "Metti in pausa le macro" : "Riattiva le macro"
+        launchAtLoginItem?.state = controls.settings.launchAtLogin != false ? .on : .off
     }
 
     @objc private func showWindow() {
+        guard let controls else { return }
         if window == nil {
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 870, height: 630),
@@ -98,6 +156,72 @@ final class MXControlApp: NSObject, NSApplicationDelegate {
         controls.refreshConnection()
         NSApplication.shared.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+private enum MXIcon {
+    static func menuBarImage() -> NSImage {
+        let size = NSSize(width: 18, height: 18)
+        let image = NSImage(size: size, flipped: true) { rect in
+            let scale = min(rect.width, rect.height) * 0.94
+            let ox = (rect.width - scale) / 2.0 + 0.4
+            let oy = (rect.height - scale) / 2.0 + 0.1
+            func pt(_ x: CGFloat, _ y: CGFloat) -> NSPoint {
+                NSPoint(x: ox + x * scale, y: oy + y * scale)
+            }
+
+            let body = NSBezierPath()
+            body.windingRule = .evenOdd
+            body.move(to: pt(0.52, 0.11))
+            body.curve(to: pt(0.77, 0.34), controlPoint1: pt(0.67, 0.11), controlPoint2: pt(0.76, 0.20))
+            body.curve(to: pt(0.74, 0.80), controlPoint1: pt(0.78, 0.50), controlPoint2: pt(0.80, 0.67))
+            body.curve(to: pt(0.48, 0.90), controlPoint1: pt(0.69, 0.89), controlPoint2: pt(0.59, 0.91))
+            body.curve(to: pt(0.22, 0.72), controlPoint1: pt(0.38, 0.89), controlPoint2: pt(0.28, 0.82))
+            body.curve(to: pt(0.26, 0.51), controlPoint1: pt(0.19, 0.65), controlPoint2: pt(0.21, 0.57))
+            body.curve(to: pt(0.31, 0.21), controlPoint1: pt(0.28, 0.44), controlPoint2: pt(0.27, 0.31))
+            body.curve(to: pt(0.52, 0.11), controlPoint1: pt(0.35, 0.13), controlPoint2: pt(0.43, 0.11))
+            body.close()
+
+            // MagSpeed scroll wheel cutout
+            let wheelRect = NSRect(
+                x: ox + 0.468 * scale,
+                y: oy + 0.205 * scale,
+                width: 0.115 * scale,
+                height: 0.210 * scale
+            )
+            body.appendRoundedRect(wheelRect, xRadius: wheelRect.width * 0.48, yRadius: wheelRect.width * 0.48)
+
+            // Mode-shift button cutout
+            let modeSize = 0.068 * scale
+            let modeRect = NSRect(
+                x: ox + 0.525 * scale - modeSize / 2.0,
+                y: oy + 0.465 * scale - modeSize / 2.0,
+                width: modeSize,
+                height: modeSize
+            )
+            body.appendOval(in: modeRect)
+
+            NSColor.black.setFill()
+            body.fill()
+
+            // Side thumb-wheel pill along the left shoulder
+            let thumbRect = NSRect(
+                x: ox + 0.155 * scale,
+                y: oy + 0.365 * scale,
+                width: 0.072 * scale,
+                height: 0.145 * scale
+            )
+            let thumbWheel = NSBezierPath(
+                roundedRect: thumbRect,
+                xRadius: thumbRect.width * 0.48,
+                yRadius: thumbRect.width * 0.48
+            )
+            thumbWheel.fill()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "MX Control"
+        return image
     }
 }
 
@@ -134,12 +258,13 @@ private struct ControlWindow: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack(spacing: 13) {
-                Image(systemName: "computermouse")
-                    .font(.system(size: 23, weight: .medium))
-                    .foregroundColor(accent)
-                    .frame(width: 47, height: 47)
-                    .background(accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 13))
-                    .accessibilityHidden(true)
+                if let appIcon = NSApplication.shared.applicationIconImage {
+                    Image(nsImage: appIcon)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 47, height: 47)
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("MX Master 3S").font(.title2.weight(.semibold))
                     HStack(spacing: 6) {
@@ -312,7 +437,7 @@ private struct ControlWindow: View {
     private var footer: some View {
         HStack {
             Image(systemName: controls.error ? "exclamationmark.triangle" : "info.circle")
-            Text(controls.message.isEmpty ? "Le macro funzionano mentre MX Control è aperto." : controls.message)
+            Text(controls.message.isEmpty ? "Chiudendo questa finestra MX Control resta attivo nella barra dei menu." : controls.message)
                 .lineLimit(2)
             Spacer()
             if let button = controls.lastButton { Text("Ultimo tasto: \(button)").lineLimit(1) }
@@ -560,6 +685,7 @@ private struct BindingEditor: View {
     }
 
     private func chooseApp() {
+        NSApplication.shared.activate(ignoringOtherApps: true)
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.applicationBundle]
         panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
@@ -628,6 +754,7 @@ private struct StepEditor<Trailing: View>: View {
     }
 
     private func chooseResource() {
+        NSApplication.shared.activate(ignoringOtherApps: true)
         let panel = NSOpenPanel()
         panel.prompt = "Aggiungi"
         if step.kind == .folder {
@@ -660,6 +787,7 @@ private struct MotionEditor: View {
                     .disabled(controls.adjusting)
                 zoomControls
                 wheelControls
+                systemControls
             }
             .frame(maxWidth: 650, alignment: .leading)
             .padding(22)
@@ -710,6 +838,19 @@ private struct MotionEditor: View {
                 .foregroundColor(.secondary)
             Button("Apri Monitoraggio input") { openPrivacy("Privacy_ListenEvent") }
         }
+    }
+
+    @ViewBuilder private var systemControls: some View {
+        Divider()
+        Text("Avvio in background").font(.headline)
+        Toggle("Avvia automaticamente all’accesso", isOn: Binding(
+            get: { controls.settings.launchAtLogin != false },
+            set: { controls.setLaunchAtLogin($0) }
+        ))
+        Text(controls.launchAtLoginStatus.isEmpty
+             ? "MX Control si avvia nella barra dei menu senza comparire nel Dock e continua a funzionare in background quando chiudi questa finestra."
+             : controls.launchAtLoginStatus)
+            .foregroundColor(controls.launchAtLoginStatus.isEmpty ? .secondary : .orange)
     }
 
     private func openPrivacy(_ pane: String) {

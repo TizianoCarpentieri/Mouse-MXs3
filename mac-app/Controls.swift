@@ -382,6 +382,7 @@ struct UserSettings: Codable {
     var presetRevision: Int? = UserSettings.currentPresetRevision
     var mouseChords: Bool? = true
     var modeSwitch: Bool? = true
+    var launchAtLogin: Bool? = true
 
     mutating func addPresets() {
         for preset in MouseBinding.presets { addPreset(preset) }
@@ -544,6 +545,7 @@ final class MouseControls: ObservableObject {
     @Published var connected = false
     @Published private(set) var chordMonitorReady = false
     @Published private(set) var modeStatus = "Ricerca HID++ del mouse…"
+    @Published private(set) var launchAtLoginStatus = ""
     private var modeDeviceConnected = false
     @Published var listening = false
     @Published var lastButton: String?
@@ -559,6 +561,7 @@ final class MouseControls: ObservableObject {
     var onStateChange: (() -> Void)?
 
     private let defaults: UserDefaults
+    private let manageLoginAgent: Bool
     private let storageKey = "MXControl.macSettings.v1"
     private let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(0))
     private var globalMonitor: Any?
@@ -581,6 +584,7 @@ final class MouseControls: ObservableObject {
 
     init(defaults: UserDefaults = .standard, monitor: Bool = true) {
         self.defaults = defaults
+        self.manageLoginAgent = monitor
         let saved = defaults.data(forKey: storageKey)
             .flatMap { try? JSONDecoder().decode(UserSettings.self, from: $0) }
         var initial = saved ?? UserSettings()
@@ -593,6 +597,7 @@ final class MouseControls: ObservableObject {
         IOHIDManagerSetDeviceMatching(manager, ["VendorID": 0x046d, "ProductID": 0xb034] as CFDictionary)
         refreshConnection()
         guard monitor else { return }
+        syncLaunchAtLoginOnStartup()
         inputServicesStarted = true
         chordMonitor.enabled = { [weak self] in
             guard let self else { return false }
@@ -645,6 +650,31 @@ final class MouseControls: ObservableObject {
     func refreshInputServices() {
         refreshConnection()
         updateInputServices(remote: flow.remote)
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        if manageLoginAgent {
+            do {
+                try LoginAgent.sync(enabled: enabled)
+                launchAtLoginStatus = ""
+            } catch {
+                launchAtLoginStatus = error.localizedDescription
+                report(error.localizedDescription, error: true)
+                onStateChange?()
+                return
+            }
+        }
+        settings.launchAtLogin = enabled
+    }
+
+    private func syncLaunchAtLoginOnStartup() {
+        let enabled = settings.launchAtLogin != false
+        do {
+            try LoginAgent.sync(enabled: enabled)
+            launchAtLoginStatus = ""
+        } catch {
+            launchAtLoginStatus = error.localizedDescription
+        }
     }
 
     private func updateInputServices(remote: Bool) {

@@ -35,6 +35,10 @@ struct Cli {
     /// Posizione del mouse nel ricevitore Bolt (1–6).
     #[arg(long, global = true, value_parser = clap::value_parser!(u8).range(1..=6))]
     bolt_device: Option<u8>,
+    /// Avvia silenziosamente nell'area di notifica senza aprire la finestra.
+    #[cfg(windows)]
+    #[arg(long, hide = true)]
+    background: bool,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -113,13 +117,13 @@ static SIGNAL_HANDLER: OnceLock<Result<(), ctrlc::Error>> = OnceLock::new();
 
 fn main() -> ExitCode {
     #[cfg(windows)]
-    if std::env::args_os().nth(1).is_some() {
+    if std::env::args_os().skip(1).any(|arg| arg != "--background") {
         windows::attach_parent_console();
     }
     let cli = Cli::parse();
     #[cfg(windows)]
     if cli.command.is_none() {
-        return if windows::show(cli.endpoint, cli.bolt_device).is_ok() {
+        return if windows::show(cli.endpoint, cli.bolt_device, cli.background).is_ok() {
             ExitCode::SUCCESS
         } else {
             ExitCode::FAILURE
